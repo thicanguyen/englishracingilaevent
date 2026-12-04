@@ -1,18 +1,37 @@
 import React from 'react';
-import { Award, CheckCircle2, CloudCheck, CloudOff, Flame, Home, RotateCcw, SlidersHorizontal, Trophy } from 'lucide-react';
+import {
+  AlertTriangle,
+  Award,
+  CheckCircle2,
+  CloudCheck,
+  CloudOff,
+  Flame,
+  Home,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  SlidersHorizontal,
+  Trophy,
+} from 'lucide-react';
 import { PLAYER_COLORS } from '../constants/gameConfig';
+import { getThemeWorld } from '../constants/themeWorlds';
 import { EventBranding, PlayerState, RacingMap } from '../types/game';
 import { CarSprite } from './CarSprite';
 import { ConfettiCanvas } from './ConfettiCanvas';
+import { IlaLogo } from './IlaLogo';
 
 const TROPHY_BADGE_SRC = '/src/assets/images/trophy_podium_badge_1796372896698.jpg';
+
+export type ResultSyncState = 'syncing' | 'synced' | 'pending' | 'failed';
 
 interface ResultScreenProps {
   players: PlayerState[];
   trackLength: number;
   racingMap: RacingMap;
   branding: EventBranding;
-  syncStatus: 'synced' | 'queued' | 'syncing';
+  syncStatus: ResultSyncState;
+  syncError?: string | null;
+  onRetrySync?: () => void;
   onPlayAgain: () => void;
   onNewMatch: () => void;
   onHome: () => void;
@@ -24,6 +43,8 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   racingMap,
   branding,
   syncStatus,
+  syncError,
+  onRetrySync,
   onPlayAgain,
   onNewMatch,
   onHome,
@@ -44,11 +65,21 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
     return '4th Place';
   };
 
+  const world = getThemeWorld(racingMap.id);
+
   return (
-    <div className="min-h-dvh w-full bg-gradient-to-b from-indigo-950 via-blue-900 to-slate-900 flex flex-col items-center justify-center p-4 md:p-6 relative overflow-hidden">
+    <div
+      className={`min-h-dvh w-full bg-gradient-to-b ${world.skyGradient} flex flex-col items-center justify-center p-4 md:p-6 relative overflow-hidden`}
+    >
+      <img
+        src={world.backgroundImage}
+        alt=""
+        className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-35"
+        referrerPolicy="no-referrer"
+      />
       <ConfettiCanvas mapId={racingMap.id} />
 
-      <div className="relative z-30 w-full max-w-5xl bg-white rounded-3xl shadow-2xl border border-white/20 p-5 md:p-7 flex flex-col gap-5">
+      <div className="relative z-30 w-full max-w-5xl bg-white rounded-3xl shadow-2xl border-4 border-white/80 p-5 md:p-7 flex flex-col gap-5">
         <div className="flex flex-col md:flex-row items-center justify-between gap-4 pb-5 border-b border-slate-200">
           <div className="flex items-center gap-4">
             <div className="w-20 h-20 md:w-24 md:h-24 rounded-full overflow-hidden border-4 border-amber-400 shadow-lg shrink-0 bg-blue-900 flex items-center justify-center">
@@ -60,15 +91,30 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               />
             </div>
             <div>
-              <div className="flex items-center gap-2 text-xs font-black tracking-wider text-amber-600 uppercase">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-black tracking-wider text-amber-600 uppercase">
                 <span>{branding.eventName} · {racingMap.name}</span>
-                {syncStatus === 'synced' ? (
-                  <span className="inline-flex items-center gap-1 text-emerald-700 normal-case">
-                    <CloudCheck className="w-3.5 h-3.5" /> Saved
+                {syncStatus === 'syncing' && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-blue-700 normal-case">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Saving match results...
                   </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-amber-700 normal-case">
-                    <CloudOff className="w-3.5 h-3.5" /> Saved Offline (Auto-sync queued)
+                )}
+                {syncStatus === 'synced' && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-emerald-700 normal-case">
+                    <CloudCheck className="w-3.5 h-3.5" />
+                    Saved successfully
+                  </span>
+                )}
+                {syncStatus === 'pending' && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-amber-800 normal-case">
+                    <CloudOff className="w-3.5 h-3.5" />
+                    Pending synchronization
+                  </span>
+                )}
+                {syncStatus === 'failed' && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 text-rose-700 normal-case">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Failed — retry required
                   </span>
                 )}
               </div>
@@ -78,24 +124,46 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               <p className="text-sm font-bold text-slate-600 mt-1">
                 {winner.score} pts · {winner.correctCount} correct answers · {winner.position}/{trackLength} spaces
               </p>
+              {syncStatus === 'failed' && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-rose-50 border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-800">
+                  <span>{syncError || 'Could not save match to database.'}</span>
+                  {onRetrySync && (
+                    <button
+                      type="button"
+                      onClick={onRetrySync}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-white hover:bg-rose-700 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Retry Sync
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
-          <div
-            className="px-5 py-3 rounded-2xl flex items-center gap-3 border-2 shadow-sm shrink-0"
-            style={{ borderColor: winnerColor.hex, backgroundColor: `${winnerColor.lightHex}80` }}
-          >
-            <CarSprite
-              styleId={winner.carStyle}
-              colorHex={winnerColor.hex}
-              darkHex={winnerColor.darkHex}
-              lightHex={winnerColor.lightHex}
-              mapId={racingMap.id}
-              isMoving
-              isNitro
-              className="w-20 h-12"
+          <div className="flex flex-wrap items-center justify-center md:justify-end gap-3 shrink-0">
+            <IlaLogo
+              customLogoUrl={branding.logoDataUrl}
+              size="md"
+              className="border border-slate-200 shadow-sm"
             />
-            <Trophy className="w-8 h-8 text-amber-500" />
+            <div
+              className="px-5 py-3 rounded-2xl flex items-center gap-3 border-2 shadow-sm shrink-0"
+              style={{ borderColor: winnerColor.hex, backgroundColor: `${winnerColor.lightHex}80` }}
+            >
+              <CarSprite
+                styleId={winner.carStyle}
+                colorHex={winnerColor.hex}
+                darkHex={winnerColor.darkHex}
+                lightHex={winnerColor.lightHex}
+                mapId={racingMap.id}
+                isMoving
+                isNitro
+                className="w-20 h-12"
+              />
+              <Trophy className="w-8 h-8 text-amber-500" />
+            </div>
           </div>
         </div>
 

@@ -386,6 +386,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
   const buzzerOpenedAtRef = useRef<number>(0);
   const buzzerPressedAtRef = useRef<number>(0);
   const answerLogsRef = useRef<AnswerLogPayload[]>([]);
+  const matchFinalizedRef = useRef<boolean>(false);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -409,6 +410,9 @@ export const GameArena: React.FC<GameArenaProps> = ({
 
   const finalizeMatchAndExit = useCallback(
     (finalPlayers: PlayerState[]) => {
+      if (matchFinalizedRef.current) return;
+      matchFinalizedRef.current = true;
+
       soundEngine.playVictory();
       setSyncedPhase('GAME_OVER');
 
@@ -419,6 +423,14 @@ export const GameArena: React.FC<GameArenaProps> = ({
       });
 
       const winner = sorted[0];
+      const completedAt = new Date().toISOString();
+      const startMs = Date.parse(startedAt);
+      const endMs = Date.parse(completedAt);
+      const durationSeconds =
+        Number.isFinite(startMs) && Number.isFinite(endMs)
+          ? Math.max(0, Math.round((endMs - startMs) / 1000))
+          : 0;
+
       const submission: MatchSubmissionPayload = {
         id: matchId,
         event_id: branding.eventId,
@@ -430,7 +442,8 @@ export const GameArena: React.FC<GameArenaProps> = ({
         question_count: deck.length,
         status: 'completed',
         started_at: startedAt,
-        completed_at: new Date().toISOString(),
+        completed_at: completedAt,
+        duration_seconds: durationSeconds,
         winner_player_id: winner.uuid,
         players: sorted.map((p, idx) => ({
           id: p.uuid,
@@ -443,6 +456,7 @@ export const GameArena: React.FC<GameArenaProps> = ({
           incorrect_answers: p.incorrectCount,
           final_distance: p.position,
           ranking: idx + 1,
+          is_winner: p.uuid === winner.uuid,
         })),
         answer_logs: answerLogsRef.current,
       };

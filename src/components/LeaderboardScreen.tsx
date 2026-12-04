@@ -108,10 +108,17 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
   }, []);
 
   const filtered = useMemo(() => {
-    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const localDay = (iso: string) => {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+    };
+    const todayLocal = localDay(new Date().toISOString());
     return entries.filter((item) => {
       if (diffFilter !== 'all' && item.difficulty !== diffFilter) return false;
-      if (scope === 'today' && !item.completed_at.startsWith(todayPrefix)) return false;
+      if (scope === 'today' && localDay(item.completed_at) !== todayLocal) return false;
       if (scope === 'event' && branding.eventId && item.event_id !== branding.eventId) return false;
       return true;
     });

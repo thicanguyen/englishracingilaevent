@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Play } from 'lucide-react';
-import { PLAYER_COLORS } from '../constants/gameConfig';
+import { getThemeWorld } from '../constants/themeWorlds';
 import { EventBranding, RacingMap } from '../types/game';
-import { CarSprite } from './CarSprite';
-import { ThemeBackdrop, getArcadeThemeMeta } from './ThemeBackdrop';
+import { getLobbyTrackForMap, soundEngine } from '../utils/sound';
+import { IlaLogo } from './IlaLogo';
+import { ThemeBackdrop } from './ThemeBackdrop';
+import { WorldShowcaseStage } from './WorldSceneLayers';
 
 interface AttractModeOverlayProps {
   maps: RacingMap[];
@@ -23,12 +25,19 @@ export const AttractModeOverlay: React.FC<AttractModeOverlayProps> = ({
     if (activeMaps.length <= 1) return;
     const timer = window.setInterval(() => {
       setMapIndex((prev) => (prev + 1) % activeMaps.length);
-    }, 4500);
+    }, 5200);
     return () => window.clearInterval(timer);
   }, [activeMaps.length]);
 
   const currentMap = activeMaps[mapIndex % Math.max(1, activeMaps.length)];
-  const theme = getArcadeThemeMeta(currentMap?.id || 'classic');
+  const world = getThemeWorld(currentMap?.id || 'classic');
+
+  // Crossfade to the featured world's lobby music when cycling attract mode worlds
+  useEffect(() => {
+    if (soundEngine.isAudioUnlocked()) {
+      soundEngine.playMusic(getLobbyTrackForMap(world.id));
+    }
+  }, [world.id]);
 
   return (
     <div
@@ -40,85 +49,45 @@ export const AttractModeOverlay: React.FC<AttractModeOverlayProps> = ({
       className="fixed inset-0 z-50 cursor-pointer select-none"
       aria-label="Tap anywhere to return to main menu"
     >
-      <ThemeBackdrop themeId={theme.id} showHorizonScenery>
-        <div className="flex-1 flex flex-col items-center justify-between px-6 py-8 gap-4">
-          {/* Logo Header */}
-          <div className="text-center animate-arcade-in">
-            <p className="text-xs sm:text-sm font-black tracking-widest uppercase text-yellow-300">
-              {branding.centerName} · {branding.eventName}
-            </p>
-            <h1 className="text-4xl sm:text-6xl font-black text-white drop-shadow-[0_5px_0_rgba(15,23,42,0.75)] mt-1 text-balance">
-              ENGLISH <span className="text-yellow-300">BUZZER</span> RACING
+      <ThemeBackdrop themeId={world.id} showHorizonScenery artworkOpacity={0.72}>
+        <div className="flex-1 flex flex-col items-center justify-between px-4 sm:px-8 py-5 sm:py-7 gap-4">
+          {/* Official ILA 30 Years Brand Header */}
+          <div className="flex flex-col items-center text-center gap-2.5 animate-arcade-in">
+            <IlaLogo
+              customLogoUrl={branding.logoDataUrl}
+              size="lg"
+              className="ring-3 ring-yellow-300/80"
+            />
+            <h1 className="text-3xl sm:text-5xl md:text-6xl font-black text-white drop-shadow-[0_5px_0_rgba(15,23,42,0.8)] text-balance">
+              ILA ENGLISH <span className="text-yellow-300">BUZZER</span> RACING
             </h1>
-            <p className="text-base sm:text-lg font-extrabold text-white/90 mt-1">
+            <p className="text-sm sm:text-lg font-extrabold text-white/95 drop-shadow">
               Think Fast. Answer Right. Race to Win!
             </p>
           </div>
 
-          {/* Cycling Map Preview Showcase */}
+          {/* Cinematic Cycling World Showcase */}
           {currentMap && (
             <div
               key={currentMap.id}
-              className="w-full max-w-3xl rounded-3xl overflow-hidden border-4 shadow-2xl bg-slate-900/90 animate-arcade-in"
-              style={{ borderColor: theme.cardBorder }}
+              className="w-full max-w-4xl space-y-2.5 animate-arcade-in"
             >
-              <div className="relative h-48 sm:h-64 w-full overflow-hidden">
-                <img
-                  src={currentMap.preview_image}
-                  alt={currentMap.name}
-                  className="w-full h-full object-cover"
-                  referrerPolicy="no-referrer"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent" />
-                <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-4">
-                  <div>
-                    <div className="text-xs font-black uppercase tracking-widest text-yellow-300">
-                      Featured Track · {mapIndex + 1} / {activeMaps.length}
-                    </div>
-                    <div className="text-2xl sm:text-3xl font-black text-white">
-                      {currentMap.name}
-                    </div>
-                    <p className="text-xs sm:text-sm font-semibold text-white/85 line-clamp-1">
-                      {currentMap.description}
-                    </p>
+              <WorldShowcaseStage
+                mapId={currentMap.id}
+                heightClass="h-56 sm:h-68"
+                className="shadow-[0_20px_50px_rgba(0,0,0,0.55)]"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-slate-950/75 border border-white/25 backdrop-blur-xs">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-black uppercase tracking-widest text-yellow-300">
+                    World Preview {mapIndex + 1} / {activeMaps.length} · {world.worldSubtitle}
+                  </div>
+                  <div className="text-lg sm:text-2xl font-black text-white truncate">
+                    {currentMap.name}
                   </div>
                 </div>
-              </div>
-
-              {/* Animated Racing Cars Strip */}
-              <div
-                className="relative h-20 overflow-hidden border-t-4"
-                style={{ backgroundColor: theme.trackAsphalt, borderColor: theme.ribbonColorA }}
-              >
-                <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 border-t-2 border-dashed border-white/30" />
-                <div
-                  className="absolute top-1.5 left-0 animate-car-cruise"
-                  style={{ animationDuration: '4.2s' }}
-                >
-                  <CarSprite
-                    styleId="formula"
-                    colorHex={PLAYER_COLORS[0].hex}
-                    darkHex={PLAYER_COLORS[0].darkHex}
-                    lightHex={PLAYER_COLORS[0].lightHex}
-                    mapId={currentMap.id}
-                    isMoving
-                    isNitro
-                    className="w-16 h-10"
-                  />
-                </div>
-                <div
-                  className="absolute bottom-1.5 left-0 animate-car-cruise"
-                  style={{ animationDuration: '5.1s', animationDelay: '-2.3s' }}
-                >
-                  <CarSprite
-                    styleId="monster"
-                    colorHex={PLAYER_COLORS[1].hex}
-                    darkHex={PLAYER_COLORS[1].darkHex}
-                    lightHex={PLAYER_COLORS[1].lightHex}
-                    mapId={currentMap.id}
-                    isMoving
-                    className="w-16 h-10"
-                  />
+                <div className="text-xs sm:text-sm font-bold text-white/85 max-w-md line-clamp-1">
+                  {currentMap.description}
                 </div>
               </div>
             </div>

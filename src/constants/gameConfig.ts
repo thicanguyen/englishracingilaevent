@@ -146,16 +146,16 @@ export const DEFAULT_MAPS: RacingMap[] = [
 export const DEFAULT_EVENTS: EventRecord[] = [
   {
     id: '00000000-0000-4000-8000-000000000001',
-    name: 'English Festival 2026',
-    center_name: 'English Buzzer Racing',
+    name: 'ILA English Festival 2026',
+    center_name: 'ILA English Buzzer Racing',
     created_at: new Date().toISOString(),
   },
 ];
 
 export const DEFAULT_BRANDING: EventBranding = {
   eventId: '00000000-0000-4000-8000-000000000001',
-  eventName: 'English Festival 2026',
-  centerName: 'English Buzzer Racing',
+  eventName: 'ILA English Festival 2026',
+  centerName: 'ILA English Buzzer Racing',
   logoDataUrl: null,
   brandColor: '#2563EB',
   defaultTheme: 'classic',

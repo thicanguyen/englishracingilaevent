@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   CheckCircle2,
+  CloudCheck,
+  CloudOff,
+  Crown,
   Database,
   Download,
   Edit3,
@@ -14,6 +18,7 @@ import {
   LogOut,
   MapPin,
   Plus,
+  RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
@@ -23,10 +28,14 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { DEFAULT_MAPS } from '../constants/gameConfig';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { DEFAULT_MAPS, PLAYER_COLORS } from '../constants/gameConfig';
+import { isSupabaseConfigured, supabase, supabaseConfigReason } from '../lib/supabase';
 import { offlineDb } from '../services/offlineDb';
-import { getBundledDefaultQuestions } from '../services/syncService';
+import {
+  flushPendingMatchQueue,
+  getBundledDefaultQuestions,
+  reconcileConfirmedRemoteMatches,
+} from '../services/syncService';
 import {
   CorrectOptionLetter,
   Difficulty,
@@ -166,10 +175,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [matches, setMatches] = useState<MatchSubmissionPayload[]>([]);
   const [selectedMatchDetail, setSelectedMatchDetail] =
     useState<MatchSubmissionPayload | null>(null);
+  const [mPlayerSearch, setMPlayerSearch] = useState<string>('');
   const [mDateFilter, setMDateFilter] = useState<string>('');
   const [mEventFilter, setMEventFilter] = useState<string>('all');
   const [mDiffFilter, setMDiffFilter] = useState<'all' | Difficulty>('all');
   const [mMapFilter, setMMapFilter] = useState<string>('all');
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [syncingNow, setSyncingNow] = useState<boolean>(false);
+  const [historyLoading, setHistoryLoading] = useState<boolean>(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const [lbMode, setLbMode] = useState<'daily' | 'event'>('daily');
   const [lbDiff, setLbDiff] = useState<'all' | Difficulty>('all');
@@ -181,6 +195,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Map Editing state
   const [editingMap, setEditingMap] = useState<RacingMap | null>(null);
+
+  const localDateKey = (iso: string): string => {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+      d.getDate()
+    ).padStart(2, '0')}`;
+  };
+
+  const formatDuration = (m: MatchSubmissionPayload): string => {
+    let sec = typeof m.duration_seconds === 'number' ? m.duration_seconds : -1;
+    if (sec < 0) {
+      const sMs = Date.parse(m.started_at);
+      const eMs = Date.parse(m.completed_at);
+      sec = Number.isFinite(sMs) && Number.isFinite(eMs) ? Math.max(0, Math.round((eMs - sMs) / 1000)) : 0;
+    }
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return mins > 0 ? `${mins}m ${rem}s` : `${rem}s`;
+  };
 
   const saveLocalAuthPasscode = useCallback(async (pw: string) => {
     const saltBytes = crypto.getRandomValues(new Uint8Array(16));
@@ -218,7 +252,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, []);
 
   const loadMatchHistory = useCallback(async () => {
-    const localMatches = await offlineDb.getLocalMatches();
+    setHistoryLoading(true);
+    setHistoryError(null);
+    const [localMatches, pendingMatches] = await Promise.all([
+      offlineDb.getLocalMatches(),
+      offlineDb.getPendingMatches(),
+    ]);
+    const pendingIds = new Set(pendingMatches.map((p) => p.id));
+    setPendingSyncCount(pendingMatches.length);
+
+    const enrichLocal = (m: MatchSubmissionPayload): MatchSubmissionPayload => {
+      const isPending = pendingIds.has(m.id);
+      const resolvedStatus =
+        m.syncStatus ||
+        (m.synced ? 'synced' : isPending ? (m.lastSyncError ? 'failed' : 'pending') : 'pending');
+      return {
+        ...m,
+        event_name: m.event_name || events.find((e) => e.id === m.event_id)?.name || 'Event',
+        map_name:
+          m.map_name || maps.find((mp) => mp.id === m.map_id)?.name || String(m.map_id || 'Classic'),
+        syncStatus: resolvedStatus,
+      };
+    };
 
     if (isSupabaseConfigured && supabase && navigator.onLine && adminPassword) {
       try {
@@ -231,52 +286,111 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             (m: Record<string, unknown>) => ({
               id: String(m.id),
               event_id: String(m.event_id || ''),
-              event_name: events.find((e) => e.id === m.event_id)?.name || 'Event',
+              event_name:
+                String(m.event_name || '') ||
+                events.find((e) => e.id === m.event_id)?.name ||
+                'Event',
               map_id: String(m.map_id || 'classic'),
               map_name:
-                maps.find((mp) => mp.id === m.map_id)?.name || String(m.map_id || 'Classic'),
+                String(m.map_name || '') ||
+                maps.find((mp) => mp.id === m.map_id)?.name ||
+                String(m.map_id || 'Classic'),
               difficulty: m.difficulty as Difficulty,
               player_count: Number(m.player_count),
               question_count: Number(m.question_count),
               status: 'completed',
               started_at: String(m.started_at),
               completed_at: String(m.completed_at),
+              duration_seconds:
+                typeof m.duration_seconds === 'number' ? m.duration_seconds : undefined,
               winner_player_id: String(m.winner_player_id || ''),
               players: Array.isArray(m.match_players) ? m.match_players : [],
               answer_logs: Array.isArray(m.answer_logs) ? m.answer_logs : [],
               synced: true,
+              syncStatus: 'synced',
+              lastSyncError: null,
             })
           );
+
+          await reconcileConfirmedRemoteMatches(normalized);
+          const remainingPending = await offlineDb.getPendingMatches();
+          setPendingSyncCount(remainingPending.length);
 
           const remoteIds = new Set(normalized.map((r) => r.id));
           const merged = [
             ...normalized,
-            ...localMatches.filter((l) => !remoteIds.has(l.id)),
+            ...localMatches.filter((l) => !remoteIds.has(l.id)).map(enrichLocal),
           ].sort(
             (a, b) =>
               new Date(b.completed_at).getTime() - new Date(a.completed_at).getTime()
           );
           setMatches(merged);
+          setHistoryLoading(false);
           return;
         }
-      } catch {
-        // Fallback to local IndexedDB history
+
+        if (error) {
+          setHistoryError(`Supabase history error: ${error.message}`);
+        }
+      } catch (err) {
+        setHistoryError(
+          err instanceof Error
+            ? `Failed to fetch Supabase history: ${err.message}`
+            : 'Failed to fetch Supabase history.'
+        );
       }
+    } else if (!isSupabaseConfigured) {
+      setHistoryError(
+        supabaseConfigReason || 'Supabase is not configured. Showing local browser history only.'
+      );
+    } else if (!navigator.onLine) {
+      setHistoryError('Device is offline. Showing local IndexedDB history.');
     }
 
     setMatches(
-      [...localMatches].sort(
-        (a, b) =>
-          new Date(b.completed_at).getTime() - new Date(a.completed_at).getTime()
-      )
+      localMatches
+        .map(enrichLocal)
+        .sort(
+          (a, b) =>
+            new Date(b.completed_at).getTime() - new Date(a.completed_at).getTime()
+        )
     );
+    setHistoryLoading(false);
   }, [adminPassword, events, maps]);
+
+  const handleManualSyncNow = async () => {
+    setSyncingNow(true);
+    try {
+      const res = await flushPendingMatchQueue();
+      setPendingSyncCount(res.remainingCount);
+      await loadMatchHistory();
+      if (res.errors.length > 0) {
+        setStatusBanner(
+          `Sync completed with errors (${res.syncedCount} synced, ${res.failedCount} failed): ${res.errors[0]}`
+        );
+      } else if (res.syncedCount > 0) {
+        setStatusBanner(`Successfully synced ${res.syncedCount} pending match(es) to Supabase.`);
+      } else if (res.remainingCount === 0) {
+        setStatusBanner('All completed matches are already synced with Supabase.');
+      } else {
+        setStatusBanner('Device is offline — pending matches remain queued for sync.');
+      }
+    } finally {
+      setSyncingNow(false);
+    }
+  };
 
   useEffect(() => {
     if (isAuthenticated) {
       loadMatchHistory();
     }
   }, [isAuthenticated, loadMatchHistory]);
+
+  useEffect(() => {
+    if (isAuthenticated && (activeTab === 'history' || activeTab === 'leaderboard')) {
+      loadMatchHistory();
+    }
+  }, [activeTab, isAuthenticated, loadMatchHistory]);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -552,45 +666,70 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Filtered Match History
   const filteredMatches = useMemo(() => {
+    const searchTerm = mPlayerSearch.trim().toLowerCase();
     return matches.filter((m) => {
-      if (mDateFilter && !m.completed_at.startsWith(mDateFilter)) return false;
+      if (mDateFilter && localDateKey(m.completed_at) !== mDateFilter) return false;
       if (mEventFilter !== 'all' && m.event_id !== mEventFilter) return false;
       if (mDiffFilter !== 'all' && m.difficulty !== mDiffFilter) return false;
       if (mMapFilter !== 'all' && m.map_id !== mMapFilter) return false;
+      if (
+        searchTerm &&
+        !m.players.some((p) => p.nickname.toLowerCase().includes(searchTerm)) &&
+        !(m.event_name || '').toLowerCase().includes(searchTerm)
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [mDateFilter, mDiffFilter, mEventFilter, mMapFilter, matches]);
+  }, [mDateFilter, mDiffFilter, mEventFilter, mMapFilter, mPlayerSearch, matches]);
 
   const handleExportMatchesCsv = () => {
     const header = [
       'match_id',
+      'started_at',
       'completed_at',
+      'duration_seconds',
       'event_name',
-      'map_id',
+      'map_name',
       'difficulty',
+      'player_count',
       'ranking',
+      'is_winner',
       'nickname',
-      'score',
+      'player_color',
+      'final_score',
       'correct_answers',
       'incorrect_answers',
       'final_distance',
+      'sync_status',
     ];
     const rows: string[] = [];
     for (const m of filteredMatches) {
-      for (const p of m.players) {
+      const sortedPlayers = [...m.players].sort((a, b) => a.ranking - b.ranking);
+      for (const p of sortedPlayers) {
+        const isWinner =
+          typeof p.is_winner === 'boolean'
+            ? p.is_winner
+            : p.id === m.winner_player_id || p.ranking === 1;
         rows.push(
           [
             m.id,
+            m.started_at,
             m.completed_at,
+            formatDuration(m),
             m.event_name || '',
-            m.map_id,
+            m.map_name || m.map_id,
             m.difficulty,
+            m.player_count,
             p.ranking,
+            isWinner ? 'YES' : 'NO',
             p.nickname,
+            p.player_color,
             p.final_score,
             p.correct_answers,
             p.incorrect_answers,
             p.final_distance,
+            m.syncStatus || (m.synced ? 'synced' : 'pending'),
           ]
             .map(escapeCsvCell)
             .join(',')
@@ -610,10 +749,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Leaderboard Computation
   const leaderboardRows = useMemo(() => {
-    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const todayLocal = localDateKey(new Date().toISOString());
     const scopedMatches = matches.filter((m) => {
       if (lbDiff !== 'all' && m.difficulty !== lbDiff) return false;
-      if (lbMode === 'daily' && !m.completed_at.startsWith(todayPrefix)) return false;
+      if (lbMode === 'daily' && localDateKey(m.completed_at) !== todayLocal) return false;
       if (lbMode === 'event' && lbEventId && m.event_id !== lbEventId) return false;
       return true;
     });
@@ -804,7 +943,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleManualSyncNow}
+            disabled={syncingNow}
+            className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold cursor-pointer transition ${
+              pendingSyncCount > 0
+                ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            } disabled:opacity-60`}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingNow ? 'animate-spin' : ''}`} />
+            {syncingNow
+              ? 'Syncing...'
+              : pendingSyncCount > 0
+              ? `Sync Now (${pendingSyncCount})`
+              : 'Sync Now'}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -855,6 +1011,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             >
               <Icon className="w-4 h-4" />
               {tab.label}
+              {tab.id === 'history' && pendingSyncCount > 0 && (
+                <span className="ml-1 rounded-full bg-amber-400 text-slate-950 px-1.5 py-0.5 text-[10px] font-black">
+                  {pendingSyncCount}
+                </span>
+              )}
             </button>
           );
         })}
@@ -1040,26 +1201,103 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* MODULE 2: MATCH HISTORY */}
         {activeTab === 'history' && (
           <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-black text-slate-900">
                   Completed Matches ({filteredMatches.length})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Filter by date, event, difficulty, or map, inspect answer logs, and export to CSV.
+                  Search by player name, filter by date, event, difficulty, or map, inspect answer logs, and export to CSV.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={handleExportMatchesCsv}
-                className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-slate-800 cursor-pointer shrink-0"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                Export Results CSV
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => loadMatchHistory()}
+                  disabled={historyLoading}
+                  className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${historyLoading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={handleManualSyncNow}
+                  disabled={syncingNow}
+                  className={`flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-extrabold cursor-pointer disabled:opacity-60 ${
+                    pendingSyncCount > 0
+                      ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                      : 'bg-blue-600 text-white hover:bg-blue-700'
+                  }`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingNow ? 'animate-spin' : ''}`} />
+                  {syncingNow
+                    ? 'Syncing...'
+                    : pendingSyncCount > 0
+                    ? `Sync Now (${pendingSyncCount} Pending)`
+                    : 'Sync Now'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportMatchesCsv}
+                  className="flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  Export Results CSV
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            {/* Database Sync Status Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-3">
+                <span
+                  className={`inline-flex items-center gap-1.5 font-extrabold ${
+                    isSupabaseConfigured && navigator.onLine
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
+                  }`}
+                >
+                  {isSupabaseConfigured && navigator.onLine ? (
+                    <CloudCheck className="w-4 h-4" />
+                  ) : (
+                    <CloudOff className="w-4 h-4" />
+                  )}
+                  {!isSupabaseConfigured
+                    ? 'Supabase Not Configured (Local Mode)'
+                    : navigator.onLine
+                    ? 'Supabase Connected'
+                    : 'Offline (IndexedDB Active)'}
+                </span>
+                <span className="text-slate-400">|</span>
+                <span
+                  className={`font-bold ${
+                    pendingSyncCount > 0 ? 'text-amber-700' : 'text-slate-600'
+                  }`}
+                >
+                  Pending Sync Queue: {pendingSyncCount}
+                </span>
+              </div>
+              {historyError && (
+                <div className="flex items-center gap-1.5 font-bold text-rose-700">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{historyError}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Search & Filters */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={mPlayerSearch}
+                  onChange={(e) => setMPlayerSearch(e.target.value)}
+                  placeholder="Search player name..."
+                  className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm font-semibold text-slate-900"
+                />
+              </div>
               <input
                 type="date"
                 value={mDateFilter}
@@ -1104,43 +1342,146 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             {filteredMatches.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center text-sm font-semibold text-slate-500">
-                No completed matches recorded yet. Finish a race to see history and answer logs here.
+                No completed matches match the current filters.
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredMatches.map((m) => (
-                  <div
-                    key={m.id}
-                    className="rounded-2xl border border-slate-200 p-4 flex flex-col md:flex-row md:items-center justify-between gap-3"
-                  >
-                    <div>
-                      <div className="text-xs font-bold text-slate-500">
-                        {new Date(m.completed_at).toLocaleString()} · {m.event_name || 'Event'} ·{' '}
-                        <span className="capitalize">{m.difficulty}</span> · {m.map_name || m.map_id}
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap gap-2">
-                        {[...m.players]
-                          .sort((a, b) => a.ranking - b.ranking)
-                          .map((p) => (
-                            <span
-                              key={p.id}
-                              className="text-xs font-extrabold text-slate-800 bg-slate-100 px-2.5 py-1 rounded-lg tabular-nums"
-                            >
-                              #{p.ranking} {p.nickname}: {p.final_score}pt ({p.correct_answers}✓/{p.incorrect_answers}✗)
+                {filteredMatches.map((m) => {
+                  const status =
+                    m.syncStatus || (m.synced ? 'synced' : m.lastSyncError ? 'failed' : 'pending');
+                  const sortedPlayers = [...m.players].sort((a, b) => a.ranking - b.ranking);
+
+                  return (
+                    <div
+                      key={m.id}
+                      className="rounded-2xl border border-slate-200 p-4 space-y-3 bg-white"
+                    >
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600">
+                          <span className="text-slate-900 font-black">
+                            {new Date(m.completed_at).toLocaleString()}
+                          </span>
+                          <span>·</span>
+                          <span>Duration: {formatDuration(m)}</span>
+                          <span>·</span>
+                          <span className="text-blue-700 font-extrabold">
+                            {m.event_name || 'Event'}
+                          </span>
+                          <span>·</span>
+                          <span className="capitalize px-2 py-0.5 rounded-md bg-slate-100 text-slate-800">
+                            {m.difficulty}
+                          </span>
+                          <span>·</span>
+                          <span>{m.map_name || m.map_id}</span>
+                          <span>·</span>
+                          <span>{m.player_count} Players</span>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          {status === 'synced' && (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700">
+                              <CloudCheck className="w-3.5 h-3.5" />
+                              Saved
                             </span>
-                          ))}
+                          )}
+                          {status === 'pending' && (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1 text-[11px] font-extrabold text-amber-800">
+                              <CloudOff className="w-3.5 h-3.5" />
+                              Pending Sync
+                            </span>
+                          )}
+                          {status === 'failed' && (
+                            <span
+                              title={m.lastSyncError || 'Sync failed'}
+                              className="inline-flex items-center gap-1 rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1 text-[11px] font-extrabold text-rose-700"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              Failed — Retry Required
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMatchDetail(m)}
+                            className="flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Eye className="w-4 h-4" />
+                            Answer Logs ({m.answer_logs.length})
+                          </button>
+                        </div>
+                      </div>
+
+                      {status === 'failed' && m.lastSyncError && (
+                        <div className="text-xs font-semibold text-rose-700 bg-rose-50 rounded-xl px-3 py-1.5">
+                          Sync error: {m.lastSyncError}
+                        </div>
+                      )}
+
+                      <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                            <tr>
+                              <th className="py-2 px-3 font-extrabold">Rank</th>
+                              <th className="py-2 px-3 font-extrabold">Player</th>
+                              <th className="py-2 px-3 font-extrabold">Score</th>
+                              <th className="py-2 px-3 font-extrabold">Correct</th>
+                              <th className="py-2 px-3 font-extrabold">Incorrect</th>
+                              <th className="py-2 px-3 font-extrabold">Distance</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {sortedPlayers.map((p) => {
+                              const colorObj =
+                                PLAYER_COLORS.find((c) => c.id === p.player_color) ||
+                                PLAYER_COLORS[0];
+                              const isWinner =
+                                typeof p.is_winner === 'boolean'
+                                  ? p.is_winner
+                                  : p.id === m.winner_player_id || p.ranking === 1;
+                              return (
+                                <tr
+                                  key={p.id}
+                                  className={isWinner ? 'bg-amber-50/40' : 'bg-white'}
+                                >
+                                  <td className="py-2 px-3 font-black text-slate-900 tabular-nums whitespace-nowrap">
+                                    #{p.ranking}{' '}
+                                    {isWinner && (
+                                      <span className="ml-1 inline-flex items-center gap-0.5 rounded-md bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-slate-950">
+                                        <Crown className="w-3 h-3" />
+                                        WINNER
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 font-extrabold text-slate-900">
+                                    <span className="inline-flex items-center gap-2">
+                                      <span
+                                        className="w-3 h-3 rounded-full shrink-0 border border-black/15"
+                                        style={{ backgroundColor: colorObj.hex }}
+                                      />
+                                      <span>{p.nickname}</span>
+                                    </span>
+                                  </td>
+                                  <td className="py-2 px-3 font-black text-blue-600 tabular-nums">
+                                    {p.final_score} pt
+                                  </td>
+                                  <td className="py-2 px-3 font-bold text-emerald-700 tabular-nums">
+                                    {p.correct_answers}
+                                  </td>
+                                  <td className="py-2 px-3 font-bold text-rose-600 tabular-nums">
+                                    {p.incorrect_answers}
+                                  </td>
+                                  <td className="py-2 px-3 font-bold text-slate-700 tabular-nums">
+                                    {p.final_distance}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMatchDetail(m)}
-                      className="flex items-center gap-1.5 rounded-xl border border-slate-300 px-3 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer shrink-0"
-                    >
-                      <Eye className="w-4 h-4" />
-                      Answer Logs ({m.answer_logs.length})
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

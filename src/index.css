@@ -162,6 +162,107 @@
   }
 }
 
+@keyframes worldDrift {
+  0%, 100% {
+    transform: translate3d(-1.5%, 0, 0) scale(1.06);
+  }
+  50% {
+    transform: translate3d(1.5%, -1%, 0) scale(1.09);
+  }
+}
+
+@keyframes leafFloat {
+  0% {
+    transform: translate3d(-20px, -20px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(55px, 95vh, 0) rotate(260deg);
+    opacity: 0;
+  }
+}
+
+@keyframes meteorShoot {
+  0% {
+    transform: translate3d(-10vw, -10vh, 0) rotate(24deg) scaleX(0.6);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.95;
+  }
+  70% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(105vw, 68vh, 0) rotate(24deg) scaleX(1.2);
+    opacity: 0;
+  }
+}
+
+@keyframes bubbleRise {
+  0% {
+    transform: translate3d(0, 12px, 0) scale(0.75);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.85;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(-12px, -85vh, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes fogDrift {
+  0%, 100% {
+    transform: translate3d(-6%, 0, 0);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate3d(6%, -4px, 0);
+    opacity: 0.65;
+  }
+}
+
+@keyframes batGlide {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(-3deg);
+  }
+  50% {
+    transform: translate3d(18px, -10px, 0) rotate(4deg);
+  }
+}
+
+@keyframes fishSwim {
+  0% {
+    transform: translate3d(-12vw, 0, 0);
+  }
+  50% {
+    transform: translate3d(52vw, -8px, 0);
+  }
+  100% {
+    transform: translate3d(115vw, 2px, 0);
+  }
+}
+
+@keyframes waveRoll {
+  0%, 100% {
+    transform: translate3d(-2%, 0, 0);
+  }
+  50% {
+    transform: translate3d(2%, 0, 0);
+  }
+}
+
 .animate-float-slow {
   animation: floatSlow 2.6s ease-in-out infinite;
 }
@@ -220,6 +321,46 @@
   will-change: transform;
 }
 
+.animate-world-drift {
+  animation: worldDrift 22s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-leaf-float {
+  animation: leafFloat linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-meteor-shoot {
+  animation: meteorShoot linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-bubble-rise {
+  animation: bubbleRise linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-fog-drift {
+  animation: fogDrift 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-bat-glide {
+  animation: batGlide 4.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-fish-swim {
+  animation: fishSwim linear infinite;
+  will-change: transform;
+}
+
+.animate-wave-roll {
+  animation: waveRoll 4.8s ease-in-out infinite;
+  will-change: transform;
+}
+
 .checkered-strip {
   background-image:
     linear-gradient(45deg, #0F172A 25%, transparent 25%),
@@ -242,7 +383,15 @@
   .animate-arcade-in,
   .animate-arcade-pulse,
   .animate-speed-streak,
-  .animate-car-cruise {
+  .animate-car-cruise,
+  .animate-world-drift,
+  .animate-leaf-float,
+  .animate-meteor-shoot,
+  .animate-bubble-rise,
+  .animate-fog-drift,
+  .animate-bat-glide,
+  .animate-fish-swim,
+  .animate-wave-roll {
     animation: none !important;
   }
 }

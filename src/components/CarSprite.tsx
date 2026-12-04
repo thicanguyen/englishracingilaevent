@@ -282,9 +282,19 @@ export const CarSprite: React.FC<CarSpriteProps> = ({
           </g>
         )}
 
-        {/* MAP-CUSTOMIZED VEHICLE ACCESSORIES */}
+        {/* MAP-CUSTOMIZED VEHICLE TRANSFORMATIONS & ACCESSORIES */}
         {isChristmas && (
           <g>
+            {/* Golden Santa Sleigh curved runners underneath */}
+            <path
+              d="M14 52 L98 52 Q112 52 114 40"
+              fill="none"
+              stroke="#FACC15"
+              strokeWidth="4.2"
+              strokeLinecap="round"
+            />
+            <line x1="34" y1="45" x2="34" y2="52" stroke="#FACC15" strokeWidth="3" />
+            <line x1="78" y1="45" x2="78" y2="52" stroke="#FACC15" strokeWidth="3" />
             {/* Golden sleigh headlamp + warm glow */}
             <circle cx="101" cy="37" r="3.4" fill="#FDE047" stroke="#0F172A" strokeWidth="1.5" />
             <path d="M104 34 L117 30 L117 44 L104 40 Z" fill="#FEF08A" opacity="0.45" />
@@ -316,47 +326,78 @@ export const CarSprite: React.FC<CarSpriteProps> = ({
 
         {mapId === 'halloween' && (
           <g>
-            {/* Mini witch hat */}
+            {/* Friendly Spooky Bat Wing Rear Spoiler */}
+            <path
+              d="M8 28 Q2 12 18 16 Q22 22 20 30 Z"
+              fill="#1E1B4B"
+              stroke="#F97316"
+              strokeWidth="1.4"
+            />
+            {/* Witch Hat */}
             <path d="M44 13 L53 1 L61 13 Z" fill="#581C87" stroke="#0F172A" strokeWidth="1.5" />
             <ellipse cx="52.5" cy="13" rx="11" ry="2.6" fill="#7E22CE" stroke="#0F172A" strokeWidth="1.4" />
-            <circle cx="71" cy="34" r="4.2" fill="#F97316" stroke="#0F172A" strokeWidth="1.4" />
+            {/* Glowing Pumpkin Emblem */}
+            <circle cx="71" cy="35" r="5" fill="#F97316" stroke="#0F172A" strokeWidth="1.4" />
+            <polygon points="69,34 70.5,32.5 71.5,34.5" fill="#FEF08A" />
+            <polygon points="73,34 71.5,32.5 70.5,34.5" fill="#FEF08A" />
           </g>
         )}
 
         {mapId === 'jungle' && (
           <g>
+            {/* Rugged Off-Road Safari Roll-Cage & Canopy */}
+            <path
+              d="M34 25 L41 11 L65 11 L71 25"
+              fill="none"
+              stroke="#FDE68A"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
             {/* Explorer safari brim & tropical leaf */}
-            <ellipse cx="53" cy="13" rx="12" ry="3" fill="#FEF08A" stroke="#0F172A" strokeWidth="1.4" />
-            <path d="M46 12 Q53 4 60 12 Z" fill="#D97706" stroke="#0F172A" strokeWidth="1.4" />
-            <path d="M68 35 Q76 30 80 36 Q74 40 68 35 Z" fill="#22C55E" stroke="#0F172A" strokeWidth="1.2" />
+            <ellipse cx="53" cy="12" rx="12" ry="3" fill="#FEF08A" stroke="#0F172A" strokeWidth="1.4" />
+            <path d="M46 11 Q53 3 60 11 Z" fill="#D97706" stroke="#0F172A" strokeWidth="1.4" />
+            <path d="M67 35 Q76 29 82 36 Q75 41 67 35 Z" fill="#22C55E" stroke="#0F172A" strokeWidth="1.2" />
           </g>
         )}
 
         {mapId === 'ocean' && (
           <g>
-            {/* Turquoise shark fin & snorkel */}
-            <path d="M26 22 Q20 12 31 15 L35 23 Z" fill="#22D3EE" stroke="#0F172A" strokeWidth="1.5" />
+            {/* Hydro Speedboat Wake Hull Trim */}
+            <path
+              d="M12 46 Q56 54 106 42"
+              fill="none"
+              stroke="#E0F2FE"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+            />
+            {/* Turquoise shark fin & yellow snorkel */}
+            <path d="M26 22 Q20 11 32 14 L36 23 Z" fill="#22D3EE" stroke="#0F172A" strokeWidth="1.5" />
             <path d="M58 14 L58 7 L64 7" fill="none" stroke="#FDE047" strokeWidth="2.8" strokeLinecap="round" />
           </g>
         )}
 
         {mapId === 'space' && (
           <g>
-            {/* Cyan plasma wing & star insignia */}
-            <path d="M12 31 L2 24 L7 36 Z" fill="#38BDF8" stroke="#0F172A" strokeWidth="1.3" />
+            {/* Futuristic Starship Wing & Thruster Glow */}
+            <ellipse cx="10" cy="36" rx="5" ry="7" fill="#38BDF8" opacity="0.85" />
+            <path d="M14 31 L1 21 L8 37 Z" fill="#38BDF8" stroke="#0F172A" strokeWidth="1.4" />
+            {/* Bubble Space Helmet Dome */}
+            <circle cx="53" cy="18" r="11" fill="#BAE6FD" opacity="0.35" stroke="#38BDF8" strokeWidth="1.5" />
             <polygon points="73,31 74.6,34.5 78.5,35 75.5,37.5 76.2,41 73,39.2 69.8,41 70.5,37.5 67.5,35 71.4,34.5" fill="#FDE047" stroke="#0F172A" strokeWidth="1" />
           </g>
         )}
 
         {mapId === 'classic' && (
           <g>
-            {/* Grand Prix gold star emblem & headlight */}
-            <circle cx="101" cy="37" r="3" fill="#FEF08A" stroke="#0F172A" strokeWidth="1.4" />
-            <circle cx="72" cy="35" r="4.5" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1.5" />
+            {/* Grand Prix gold star emblem, check stripe & bright headlight */}
+            <circle cx="101" cy="37" r="3.2" fill="#FEF08A" stroke="#0F172A" strokeWidth="1.4" />
+            <circle cx="72" cy="35" r="5" fill="#FFFFFF" stroke="#0F172A" strokeWidth="1.5" />
+            <circle cx="72" cy="35" r="2.2" fill={darkHex} />
           </g>
         )}
 
-        {/* ROTATING WHEELS WITH SPOKES */}
+        {/* ROTATING WHEELS (Hidden or Sleighed cleanly in Ocean hydro mode / Sleigh mode keeps wheels visible for arcade bounce) */}
         {styleId === 'monster' ? (
           <>
             <g className={isMoving ? 'animate-wheel-spin' : ''}>

@@ -42,15 +42,23 @@ create table if not exists public.maps (
 create table if not exists public.matches (
   id uuid primary key,
   event_id uuid references public.events(id) on delete set null,
+  event_name text not null default '',
   map_id text references public.maps(id) on delete set null,
   difficulty text not null check (difficulty in ('easy', 'medium', 'hard')),
   player_count integer not null check (player_count between 2 and 4),
-  question_count integer not null check (question_count in (10, 15, 20)),
+  question_count integer not null check (question_count > 0),
   status text not null default 'completed',
   started_at timestamptz not null default now(),
   completed_at timestamptz not null default now(),
+  duration_seconds integer not null default 0,
   winner_player_id uuid
 );
+
+-- Safe migrations when re-running script on an existing database
+alter table public.matches add column if not exists event_name text not null default '';
+alter table public.matches add column if not exists duration_seconds integer not null default 0;
+alter table public.matches drop constraint if exists matches_question_count_check;
+alter table public.matches add constraint matches_question_count_check check (question_count > 0);
 
 -- 5. MATCH PLAYERS TABLE
 create table if not exists public.match_players (
@@ -63,8 +71,11 @@ create table if not exists public.match_players (
   correct_answers integer not null default 0,
   incorrect_answers integer not null default 0,
   final_distance integer not null default 0,
-  ranking integer not null
+  ranking integer not null,
+  is_winner boolean not null default false
 );
+
+alter table public.match_players add column if not exists is_winner boolean not null default false;
 
 alter table public.matches
   drop constraint if exists matches_winner_player_fkey;
@@ -93,6 +104,7 @@ create index if not exists idx_matches_map_id on public.matches(map_id);
 create index if not exists idx_matches_completed_at on public.matches(completed_at desc);
 create index if not exists idx_matches_difficulty on public.matches(difficulty);
 create index if not exists idx_match_players_match_id on public.match_players(match_id);
+create index if not exists idx_match_players_nickname on public.match_players(lower(nickname));
 create index if not exists idx_match_players_score on public.match_players(final_score desc, final_distance desc);
 create index if not exists idx_answer_logs_match_id on public.answer_logs(match_id);
 create index if not exists idx_answer_logs_player_id on public.answer_logs(player_id);
@@ -153,65 +165,135 @@ as $$
 declare
   v_match_id uuid;
   v_event_id uuid;
+  v_event_name text;
   v_map_id text;
   v_winner_id uuid;
+  v_started_at timestamptz;
+  v_completed_at timestamptz;
+  v_duration_seconds integer;
   v_player jsonb;
+  v_player_id uuid;
+  v_is_winner boolean;
   v_log jsonb;
+  v_log_player_id uuid;
   v_q_id uuid;
 begin
+  if nullif(payload->>'id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    raise exception 'Invalid match id UUID';
+  end if;
   v_match_id := (payload->>'id')::uuid;
 
-  -- Prevent duplicate match records on offline sync retries
-  if exists (select 1 from public.matches where id = v_match_id) then
-    return jsonb_build_object('status', 'already_synced', 'match_id', v_match_id);
-  end if;
-
-  if nullif(payload->>'event_id', '') is not null then
+  v_event_id := null;
+  if nullif(payload->>'event_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
     select id into v_event_id from public.events where id = (payload->>'event_id')::uuid;
   end if;
 
+  v_event_name := nullif(trim(coalesce(payload->>'event_name', '')), '');
+  if v_event_name is null and v_event_id is not null then
+    select name into v_event_name from public.events where id = v_event_id;
+  end if;
+  v_event_name := coalesce(v_event_name, 'Event');
+
   select id into v_map_id from public.maps where id = payload->>'map_id';
 
+  v_started_at := coalesce((payload->>'started_at')::timestamptz, now());
+  v_completed_at := coalesce((payload->>'completed_at')::timestamptz, now());
+  v_duration_seconds := coalesce(
+    nullif(payload->>'duration_seconds', '')::int,
+    greatest(0, round(extract(epoch from (v_completed_at - v_started_at)))::int)
+  );
+
   insert into public.matches (
-    id, event_id, map_id, difficulty, player_count, question_count, status, started_at, completed_at
+    id, event_id, event_name, map_id, difficulty, player_count, question_count,
+    status, started_at, completed_at, duration_seconds
   ) values (
     v_match_id,
     v_event_id,
+    v_event_name,
     v_map_id,
-    coalesce(payload->>'difficulty', 'easy'),
-    coalesce((payload->>'player_count')::int, 2),
-    coalesce((payload->>'question_count')::int, 10),
-    coalesce(payload->>'status', 'completed'),
-    coalesce((payload->>'started_at')::timestamptz, now()),
-    coalesce((payload->>'completed_at')::timestamptz, now())
-  ) on conflict (id) do nothing;
+    case when payload->>'difficulty' in ('easy', 'medium', 'hard') then payload->>'difficulty' else 'easy' end,
+    greatest(2, least(4, coalesce((payload->>'player_count')::int, 2))),
+    greatest(1, coalesce((payload->>'question_count')::int, 10)),
+    coalesce(nullif(payload->>'status', ''), 'completed'),
+    v_started_at,
+    v_completed_at,
+    greatest(0, v_duration_seconds)
+  )
+  on conflict (id) do update set
+    event_id = coalesce(excluded.event_id, public.matches.event_id),
+    event_name = case when excluded.event_name <> '' then excluded.event_name else public.matches.event_name end,
+    map_id = coalesce(excluded.map_id, public.matches.map_id),
+    difficulty = excluded.difficulty,
+    player_count = excluded.player_count,
+    question_count = excluded.question_count,
+    completed_at = excluded.completed_at,
+    duration_seconds = greatest(excluded.duration_seconds, public.matches.duration_seconds);
+
+  v_winner_id := null;
+  if nullif(payload->>'winner_player_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+    v_winner_id := (payload->>'winner_player_id')::uuid;
+  end if;
 
   for v_player in select * from jsonb_array_elements(coalesce(payload->'players', '[]'::jsonb))
   loop
+    if nullif(v_player->>'id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      v_player_id := (v_player->>'id')::uuid;
+    else
+      v_player_id := gen_random_uuid();
+    end if;
+
+    v_is_winner := coalesce(
+      (v_player->>'is_winner')::boolean,
+      (v_winner_id is not null and v_player_id = v_winner_id),
+      coalesce((v_player->>'ranking')::int, 99) = 1
+    );
+
     insert into public.match_players (
       id, match_id, nickname, player_color, car_type,
-      final_score, correct_answers, incorrect_answers, final_distance, ranking
+      final_score, correct_answers, incorrect_answers, final_distance, ranking, is_winner
     ) values (
-      (v_player->>'id')::uuid,
+      v_player_id,
       v_match_id,
-      coalesce(v_player->>'nickname', 'Player'),
-      coalesce(v_player->>'player_color', 'red'),
-      coalesce(v_player->>'car_type', 'kart'),
+      coalesce(nullif(trim(v_player->>'nickname'), ''), 'Player'),
+      coalesce(nullif(v_player->>'player_color', ''), 'red'),
+      coalesce(nullif(v_player->>'car_type', ''), 'kart'),
       coalesce((v_player->>'final_score')::int, 0),
       coalesce((v_player->>'correct_answers')::int, 0),
       coalesce((v_player->>'incorrect_answers')::int, 0),
       coalesce((v_player->>'final_distance')::int, 0),
-      coalesce((v_player->>'ranking')::int, 1)
-    ) on conflict (id) do nothing;
+      coalesce((v_player->>'ranking')::int, 1),
+      v_is_winner
+    )
+    on conflict (id) do update set
+      nickname = excluded.nickname,
+      player_color = excluded.player_color,
+      car_type = excluded.car_type,
+      final_score = excluded.final_score,
+      correct_answers = excluded.correct_answers,
+      incorrect_answers = excluded.incorrect_answers,
+      final_distance = excluded.final_distance,
+      ranking = excluded.ranking,
+      is_winner = excluded.is_winner;
   end loop;
 
-  if nullif(payload->>'winner_player_id', '') is not null then
-    v_winner_id := (payload->>'winner_player_id')::uuid;
+  if v_winner_id is not null and exists (
+    select 1 from public.match_players where id = v_winner_id and match_id = v_match_id
+  ) then
     update public.matches set winner_player_id = v_winner_id where id = v_match_id;
   end if;
 
   for v_log in select * from jsonb_array_elements(coalesce(payload->'answer_logs', '[]'::jsonb))
   loop
+    if nullif(v_log->>'player_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      v_log_player_id := (v_log->>'player_id')::uuid;
+    else
+      continue;
+    end if;
+
+    if not exists (select 1 from public.match_players where id = v_log_player_id and match_id = v_match_id) then
+      continue;
+    end if;
+
     v_q_id := null;
     if nullif(v_log->>'question_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
       select id into v_q_id from public.questions where id = (v_log->>'question_id')::uuid;
@@ -221,9 +303,13 @@ begin
       id, match_id, player_id, question_id, selected_answer,
       is_correct, buzzer_response_time, answer_response_time, created_at
     ) values (
-      coalesce(nullif(v_log->>'id', '')::uuid, gen_random_uuid()),
+      case
+        when nullif(v_log->>'id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        then (v_log->>'id')::uuid
+        else gen_random_uuid()
+      end,
       v_match_id,
-      (v_log->>'player_id')::uuid,
+      v_log_player_id,
       v_q_id,
       coalesce(v_log->>'selected_answer', ''),
       coalesce((v_log->>'is_correct')::boolean, false),
@@ -361,26 +447,49 @@ begin
     select jsonb_build_object(
       'id', m.id,
       'event_id', m.event_id,
+      'event_name', coalesce(nullif(m.event_name, ''), ev.name, 'Event'),
       'map_id', m.map_id,
+      'map_name', coalesce(mp_ref.name, m.map_id, 'Classic Racing'),
       'difficulty', m.difficulty,
       'player_count', m.player_count,
       'question_count', m.question_count,
       'status', m.status,
       'started_at', m.started_at,
       'completed_at', m.completed_at,
+      'duration_seconds', coalesce(
+        nullif(m.duration_seconds, 0),
+        greatest(0, round(extract(epoch from (m.completed_at - m.started_at)))::int)
+      ),
       'winner_player_id', m.winner_player_id,
       'match_players', coalesce((
-        select jsonb_agg(to_jsonb(mp))
+        select jsonb_agg(
+          jsonb_build_object(
+            'id', mp.id,
+            'match_id', mp.match_id,
+            'nickname', mp.nickname,
+            'player_color', mp.player_color,
+            'car_type', mp.car_type,
+            'final_score', mp.final_score,
+            'correct_answers', mp.correct_answers,
+            'incorrect_answers', mp.incorrect_answers,
+            'final_distance', mp.final_distance,
+            'ranking', mp.ranking,
+            'is_winner', coalesce(mp.is_winner, mp.id = m.winner_player_id, mp.ranking = 1)
+          )
+          order by mp.ranking asc, mp.final_score desc
+        )
         from public.match_players mp
         where mp.match_id = m.id
       ), '[]'::jsonb),
       'answer_logs', coalesce((
-        select jsonb_agg(to_jsonb(al))
+        select jsonb_agg(to_jsonb(al) order by al.created_at asc)
         from public.answer_logs al
         where al.match_id = m.id
       ), '[]'::jsonb)
     ) as row_obj
     from public.matches m
+    left join public.events ev on ev.id = m.event_id
+    left join public.maps mp_ref on mp_ref.id = m.map_id
     order by m.completed_at desc
     limit 200
   ) t;
@@ -533,6 +642,7 @@ as $$
       'correct_answers', mp.correct_answers,
       'final_distance', mp.final_distance,
       'ranking', mp.ranking,
+      'is_winner', coalesce(mp.is_winner, mp.id = m.winner_player_id, mp.ranking = 1),
       'difficulty', m.difficulty,
       'map_id', m.map_id,
       'event_id', m.event_id,

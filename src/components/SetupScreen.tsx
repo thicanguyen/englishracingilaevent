@@ -16,7 +16,8 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { CAR_STYLES, PLAYER_COLORS } from '../constants/gameConfig';
+import { PLAYER_COLORS, CAR_STYLES } from '../constants/gameConfig';
+import { getThemeWorld } from '../constants/themeWorlds';
 import {
   AudioPreferences,
   Difficulty,
@@ -29,7 +30,8 @@ import {
 } from '../types/game';
 import { soundEngine } from '../utils/sound';
 import { CarSprite } from './CarSprite';
-import { ThemeBackdrop, getArcadeThemeMeta } from './ThemeBackdrop';
+import { ThemeBackdrop } from './ThemeBackdrop';
+import { WorldShowcaseStage } from './WorldSceneLayers';
 
 interface SetupScreenProps {
   settings: MatchSettings;
@@ -191,7 +193,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const activePlayers = settings.players.slice(0, settings.playerCount);
   const selectedMap =
     activeMaps.find((m) => m.id === settings.mapId) || activeMaps[0] || maps[0];
-  const theme = getArcadeThemeMeta(settings.mapId);
+  const theme = getThemeWorld(settings.mapId);
 
   const handlePlayerCountChange = (count: 2 | 3 | 4) => {
     soundEngine.playSelectMode();
@@ -273,7 +275,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   };
 
   return (
-    <ThemeBackdrop themeId={theme.id} showHorizonScenery={false}>
+    <ThemeBackdrop
+      themeId={theme.id}
+      showHorizonScenery={step !== 4}
+      artworkOpacity={step === 4 ? 0.35 : 0.62}
+    >
       {/* Top Arcade Lobby Header + Stepper */}
       <header className="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-3 pb-2 flex flex-col gap-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
@@ -607,86 +613,135 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
             className="flex-1 flex flex-col justify-between gap-3 min-h-0 animate-arcade-in"
           >
             <div className="text-center shrink-0">
-              <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-white drop-shadow-[0_4px_0_rgba(15,23,42,0.7)]">
+              <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-white drop-shadow-[0_4px_0_rgba(15,23,42,0.75)]">
                 CHOOSE YOUR TRACK
               </h2>
+              <p className="text-xs sm:text-sm font-bold text-white/90 mt-0.5">
+                {theme.worldSubtitle} · {theme.vehicleCategoryLabel}
+              </p>
             </div>
 
-            {/* Selected Map Spotlight Preview */}
+            {/* Selected Map Live Animated World Spotlight */}
             {selectedMap && (
-              <div className="rounded-3xl border-3 border-yellow-300 bg-slate-950/80 overflow-hidden shadow-xl grid grid-cols-1 sm:grid-cols-12 shrink-0">
-                <div className="sm:col-span-5 h-28 sm:h-32 relative overflow-hidden">
-                  <img
-                    src={selectedMap.preview_image}
-                    alt={selectedMap.name}
-                    className="w-full h-full object-cover"
-                    referrerPolicy="no-referrer"
+              <div
+                className="rounded-3xl border-3 bg-slate-950/75 overflow-hidden shadow-2xl grid grid-cols-1 md:grid-cols-12 shrink-0"
+                style={{ borderColor: theme.cardBorder }}
+              >
+                <div className="md:col-span-6 p-2">
+                  <WorldShowcaseStage
+                    mapId={selectedMap.id}
+                    heightClass="h-32 sm:h-36"
+                    className="rounded-2xl border-2"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-r from-transparent to-slate-950/60" />
                 </div>
-                <div className="sm:col-span-7 p-3 sm:p-4 flex items-center justify-between gap-3">
+                <div className="md:col-span-6 px-4 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-[11px] font-black uppercase tracking-wider text-yellow-300">
-                      Active Track Preview
+                      Selected World · {theme.vehicleCategoryLabel}
                     </div>
                     <div className="text-xl sm:text-2xl font-black text-white truncate">
                       {selectedMap.name}
                     </div>
-                    <p className="text-xs font-semibold text-white/80 line-clamp-2 mt-0.5">
+                    <p className="text-xs font-semibold text-white/85 line-clamp-2 mt-1">
                       {selectedMap.description}
                     </p>
                   </div>
-                  <CarSprite
-                    styleId={activePlayers[0]?.carStyle || 'formula'}
-                    colorHex={PLAYER_COLORS[0].hex}
-                    darkHex={PLAYER_COLORS[0].darkHex}
-                    lightHex={PLAYER_COLORS[0].lightHex}
-                    mapId={selectedMap.id}
-                    isMoving
-                    isNitro
-                    className="w-20 h-12 shrink-0 hidden md:inline-flex"
-                  />
+                  <div className="hidden sm:flex flex-col items-center gap-1 shrink-0">
+                    <CarSprite
+                      styleId={activePlayers[0]?.carStyle || theme.showcaseVehicles[0]}
+                      colorHex={PLAYER_COLORS[0].hex}
+                      darkHex={PLAYER_COLORS[0].darkHex}
+                      lightHex={PLAYER_COLORS[0].lightHex}
+                      mapId={selectedMap.id}
+                      isMoving
+                      isNitro
+                      className="w-24 h-14"
+                    />
+                  </div>
                 </div>
               </div>
             )}
 
-            {/* 6 Interactive Track Preview Cards */}
+            {/* 6 Interactive Animated World Cards */}
             <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 flex-1 min-h-0 overflow-y-auto py-0.5">
               {activeMaps.map((m) => {
                 const selected = settings.mapId === m.id;
+                const cardWorld = getThemeWorld(m.id);
                 return (
                   <button
                     key={m.id}
                     type="button"
                     onClick={() => {
+                      soundEngine.unlock();
                       soundEngine.playMapThemeCue(m.id);
                       onUpdateSettings({ ...settings, mapId: m.id });
                     }}
-                    className={`group rounded-2xl overflow-hidden border-3 text-left transition-all flex flex-col bg-slate-950/85 cursor-pointer ${
+                    style={{
+                      borderColor: selected ? '#FDE047' : cardWorld.cardBorder,
+                    }}
+                    className={`group rounded-2xl overflow-hidden border-3 text-left transition-all flex flex-col bg-slate-950/88 cursor-pointer ${
                       selected
-                        ? 'border-yellow-300 ring-3 ring-yellow-300/60 shadow-xl scale-[1.02]'
-                        : 'border-white/25 hover:border-white/70 opacity-90 hover:opacity-100'
+                        ? 'ring-4 ring-yellow-300/65 shadow-2xl scale-[1.02]'
+                        : 'opacity-92 hover:opacity-100 hover:scale-[1.01]'
                     }`}
                   >
-                    <div className="relative h-24 sm:h-28 w-full bg-slate-800 overflow-hidden shrink-0">
+                    <div className="relative h-28 sm:h-32 w-full bg-slate-900 overflow-hidden shrink-0">
                       <img
-                        src={m.preview_image}
+                        src={cardWorld.backgroundImage || m.preview_image}
                         alt={m.name}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        className="w-full h-full object-cover group-hover:scale-108 transition-transform duration-500"
                         referrerPolicy="no-referrer"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-transparent to-transparent" />
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          background:
+                            'linear-gradient(180deg, rgba(15,23,42,0.12) 0%, rgba(15,23,42,0.88) 100%)',
+                        }}
+                      />
+
+                      {/* Selected Badge */}
                       {selected && (
-                        <div className="absolute top-2 right-2 w-7 h-7 rounded-full bg-yellow-300 text-slate-950 flex items-center justify-center shadow-md">
+                        <div className="absolute top-2 right-2 w-7 h-7 rounded-full bg-yellow-300 text-slate-950 flex items-center justify-center shadow-md z-10">
                           <Check className="w-4 h-4" />
                         </div>
                       )}
-                      <div className="absolute bottom-2 left-3 right-3 text-sm sm:text-base font-black text-white truncate drop-shadow">
-                        {m.name}
+
+                      {/* Map-Specific Vehicle Preview Riding Across Card Track */}
+                      <div className="absolute top-2 left-2.5 z-10">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-950/75 border border-white/20 text-[9px] font-black uppercase tracking-wider text-yellow-200">
+                          {cardWorld.worldSubtitle}
+                        </span>
                       </div>
+
+                      <div className="absolute bottom-2 left-3 right-3 flex items-end justify-between gap-2 z-10">
+                        <div className="min-w-0">
+                          <div className="text-sm sm:text-base font-black text-white truncate drop-shadow">
+                            {m.name}
+                          </div>
+                        </div>
+                        <CarSprite
+                          styleId={cardWorld.showcaseVehicles[0]}
+                          colorHex={PLAYER_COLORS[0].hex}
+                          darkHex={PLAYER_COLORS[0].darkHex}
+                          lightHex={PLAYER_COLORS[0].lightHex}
+                          mapId={m.id}
+                          isMoving={selected}
+                          className="w-14 h-8 shrink-0"
+                        />
+                      </div>
+
+                      {/* Bottom Theme Curb Strip */}
+                      <div
+                        className="absolute bottom-0 inset-x-0 h-1.5"
+                        style={{
+                          backgroundImage: `repeating-linear-gradient(90deg, ${cardWorld.ribbonColorA} 0px, ${cardWorld.ribbonColorA} 12px, ${cardWorld.ribbonColorB} 12px, ${cardWorld.ribbonColorB} 24px)`,
+                        }}
+                      />
                     </div>
+
                     <div className="px-3 py-2 flex-1 flex items-center">
-                      <p className="text-[11px] sm:text-xs font-semibold text-white/80 line-clamp-2">
+                      <p className="text-[11px] sm:text-xs font-semibold text-white/85 line-clamp-2">
                         {m.description}
                       </p>
                     </div>

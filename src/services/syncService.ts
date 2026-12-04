@@ -1,15 +1,92 @@
 import { DEFAULT_EVENTS, DEFAULT_MAPS } from '../constants/gameConfig';
 import bundledQuestions from '../data/questions.json';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isSupabaseConfigured, supabase, supabaseConfigReason } from '../lib/supabase';
 import {
   EventRecord,
   MatchSubmissionPayload,
+  MatchSyncStatus,
   QuestionRecord,
   RacingMap,
 } from '../types/game';
 import { offlineDb } from './offlineDb';
 
 const BUNDLED_QUESTIONS: QuestionRecord[] = bundledQuestions as QuestionRecord[];
+
+let activeFlushPromise: Promise<FlushSyncResult> | null = null;
+
+export interface MatchSaveResult {
+  status: MatchSyncStatus;
+  synced: boolean;
+  pendingCount: number;
+  errorMessage: string | null;
+}
+
+export interface FlushSyncResult {
+  syncedCount: number;
+  failedCount: number;
+  remainingCount: number;
+  syncedMatchIds: string[];
+  errors: string[];
+}
+
+function normalizeMatchPayload(payload: MatchSubmissionPayload): MatchSubmissionPayload {
+  const startMs = Date.parse(payload.started_at);
+  const endMs = Date.parse(payload.completed_at);
+  const computedDuration =
+    Number.isFinite(startMs) && Number.isFinite(endMs)
+      ? Math.max(0, Math.round((endMs - startMs) / 1000))
+      : 0;
+
+  return {
+    ...payload,
+    duration_seconds:
+      typeof payload.duration_seconds === 'number' && payload.duration_seconds >= 0
+        ? payload.duration_seconds
+        : computedDuration,
+    players: payload.players.map((p) => ({
+      ...p,
+      is_winner:
+        typeof p.is_winner === 'boolean'
+          ? p.is_winner
+          : p.id === payload.winner_player_id || p.ranking === 1,
+    })),
+  };
+}
+
+function buildRpcPayload(payload: MatchSubmissionPayload): Record<string, unknown> {
+  const normalized = normalizeMatchPayload(payload);
+  return {
+    id: normalized.id,
+    event_id: normalized.event_id,
+    event_name: normalized.event_name || '',
+    map_id: normalized.map_id,
+    map_name: normalized.map_name || '',
+    difficulty: normalized.difficulty,
+    player_count: normalized.player_count,
+    question_count: normalized.question_count,
+    status: normalized.status,
+    started_at: normalized.started_at,
+    completed_at: normalized.completed_at,
+    duration_seconds: normalized.duration_seconds ?? 0,
+    winner_player_id: normalized.winner_player_id,
+    players: normalized.players,
+    answer_logs: normalized.answer_logs,
+  };
+}
+
+function formatSupabaseError(err: unknown): string {
+  if (!err) return 'Unknown database error';
+  if (typeof err === 'string') return err;
+  if (typeof err === 'object' && 'message' in err) {
+    const msg = String((err as { message: unknown }).message || 'Database error');
+    const details =
+      'details' in err && (err as { details?: unknown }).details
+        ? ` (${String((err as { details: unknown }).details)})`
+        : '';
+    return `${msg}${details}`;
+  }
+  return 'Failed to reach database';
+}
 
 export async function ensureInitialOfflineCache(): Promise<void> {
   const existingQ = await offlineDb.getCachedQuestions();
@@ -102,57 +179,229 @@ export async function loadEventsWithOfflineFallback(): Promise<EventRecord[]> {
 
 export async function saveAndSyncMatchResult(
   payload: MatchSubmissionPayload
-): Promise<{ synced: boolean; pendingCount: number }> {
-  // Always save to local match history immediately
-  await offlineDb.saveLocalMatch({ ...payload, synced: false });
+): Promise<MatchSaveResult> {
+  const normalized = normalizeMatchPayload(payload);
 
-  if (isSupabaseConfigured && supabase && navigator.onLine) {
-    try {
-      const { error } = await supabase.rpc('submit_match_result', { payload });
-      if (!error) {
-        await offlineDb.saveLocalMatch({ ...payload, synced: true });
-        const pending = await offlineDb.getPendingMatches();
-        return { synced: true, pendingCount: pending.length };
-      }
-    } catch {
-      // Fall through to offline queue
-    }
+  // Queue & persist locally BEFORE attempting network sync so nothing is ever lost
+  await offlineDb.queuePendingMatch({
+    ...normalized,
+    synced: false,
+    syncStatus: 'pending',
+    lastSyncError: null,
+  });
+  await offlineDb.saveLocalMatch({
+    ...normalized,
+    synced: false,
+    syncStatus: 'pending',
+    lastSyncError: null,
+  });
+
+  if (!navigator.onLine) {
+    const pending = await offlineDb.getPendingMatches();
+    return {
+      status: 'pending',
+      synced: false,
+      pendingCount: pending.length,
+      errorMessage: 'Device is offline. Saved locally and queued for sync.',
+    };
   }
 
-  // Queue in IndexedDB for automatic retry when online
-  await offlineDb.queuePendingMatch(payload);
-  const pending = await offlineDb.getPendingMatches();
-  return { synced: false, pendingCount: pending.length };
+  if (!isSupabaseConfigured || !supabase) {
+    const errMsg = supabaseConfigReason || 'Supabase connection is not configured.';
+    await offlineDb.saveLocalMatch({
+      ...normalized,
+      synced: false,
+      syncStatus: 'failed',
+      lastSyncError: errMsg,
+    });
+    const pending = await offlineDb.getPendingMatches();
+    return {
+      status: 'failed',
+      synced: false,
+      pendingCount: pending.length,
+      errorMessage: errMsg,
+    };
+  }
+
+  try {
+    const { error } = await supabase.rpc('submit_match_result', {
+      payload: buildRpcPayload(normalized),
+    });
+
+    if (!error) {
+      // Remove from pending queue ONLY after confirmed database persistence
+      await offlineDb.removePendingMatch(normalized.id);
+      await offlineDb.saveLocalMatch({
+        ...normalized,
+        synced: true,
+        syncStatus: 'synced',
+        lastSyncError: null,
+      });
+      const pending = await offlineDb.getPendingMatches();
+      return {
+        status: 'synced',
+        synced: true,
+        pendingCount: pending.length,
+        errorMessage: null,
+      };
+    }
+
+    const errMsg = formatSupabaseError(error);
+    const nextStatus: MatchSyncStatus = navigator.onLine ? 'failed' : 'pending';
+    await offlineDb.saveLocalMatch({
+      ...normalized,
+      synced: false,
+      syncStatus: nextStatus,
+      lastSyncError: errMsg,
+    });
+    const pending = await offlineDb.getPendingMatches();
+    return {
+      status: nextStatus,
+      synced: false,
+      pendingCount: pending.length,
+      errorMessage: errMsg,
+    };
+  } catch (err) {
+    const errMsg = formatSupabaseError(err);
+    const nextStatus: MatchSyncStatus = navigator.onLine ? 'failed' : 'pending';
+    await offlineDb.saveLocalMatch({
+      ...normalized,
+      synced: false,
+      syncStatus: nextStatus,
+      lastSyncError: errMsg,
+    });
+    const pending = await offlineDb.getPendingMatches();
+    return {
+      status: nextStatus,
+      synced: false,
+      pendingCount: pending.length,
+      errorMessage: errMsg,
+    };
+  }
 }
 
-export async function flushPendingMatchQueue(): Promise<{
-  syncedCount: number;
-  remainingCount: number;
-}> {
-  if (!isSupabaseConfigured || !supabase || !navigator.onLine) {
+export async function flushPendingMatchQueue(): Promise<FlushSyncResult> {
+  if (activeFlushPromise) {
+    return activeFlushPromise;
+  }
+
+  activeFlushPromise = (async (): Promise<FlushSyncResult> => {
     const pending = await offlineDb.getPendingMatches();
-    return { syncedCount: 0, remainingCount: pending.length };
-  }
-
-  const pending = await offlineDb.getPendingMatches();
-  let syncedCount = 0;
-
-  for (const match of pending) {
-    try {
-      const { error } = await supabase.rpc('submit_match_result', { payload: match });
-      if (!error) {
-        await offlineDb.removePendingMatch(match.id);
-        await offlineDb.saveLocalMatch({ ...match, synced: true });
-        syncedCount++;
-      }
-    } catch {
-      // Stop on network drop and retry next online event
-      break;
+    if (pending.length === 0) {
+      return {
+        syncedCount: 0,
+        failedCount: 0,
+        remainingCount: 0,
+        syncedMatchIds: [],
+        errors: [],
+      };
     }
-  }
 
-  const remaining = await offlineDb.getPendingMatches();
-  return { syncedCount, remainingCount: remaining.length };
+    if (!navigator.onLine) {
+      return {
+        syncedCount: 0,
+        failedCount: 0,
+        remainingCount: pending.length,
+        syncedMatchIds: [],
+        errors: [],
+      };
+    }
+
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        syncedCount: 0,
+        failedCount: pending.length,
+        remainingCount: pending.length,
+        syncedMatchIds: [],
+        errors: [supabaseConfigReason || 'Supabase is not configured.'],
+      };
+    }
+
+    let syncedCount = 0;
+    let failedCount = 0;
+    const syncedMatchIds: string[] = [];
+    const errors: string[] = [];
+
+    for (const match of pending) {
+      const normalized = normalizeMatchPayload(match);
+      try {
+        const { error } = await supabase.rpc('submit_match_result', {
+          payload: buildRpcPayload(normalized),
+        });
+
+        if (!error) {
+          // Confirm removal ONLY on database success
+          await offlineDb.removePendingMatch(normalized.id);
+          await offlineDb.saveLocalMatch({
+            ...normalized,
+            synced: true,
+            syncStatus: 'synced',
+            lastSyncError: null,
+          });
+          syncedCount++;
+          syncedMatchIds.push(normalized.id);
+        } else {
+          const errMsg = formatSupabaseError(error);
+          failedCount++;
+          errors.push(`Match ${normalized.id.slice(0, 8)}: ${errMsg}`);
+          await offlineDb.saveLocalMatch({
+            ...normalized,
+            synced: false,
+            syncStatus: 'failed',
+            lastSyncError: errMsg,
+          });
+        }
+      } catch (err) {
+        const errMsg = formatSupabaseError(err);
+        failedCount++;
+        errors.push(`Match ${normalized.id.slice(0, 8)}: ${errMsg}`);
+        await offlineDb.saveLocalMatch({
+          ...normalized,
+          synced: false,
+          syncStatus: navigator.onLine ? 'failed' : 'pending',
+          lastSyncError: errMsg,
+        });
+        if (!navigator.onLine) {
+          break;
+        }
+      }
+    }
+
+    const remaining = await offlineDb.getPendingMatches();
+    return {
+      syncedCount,
+      failedCount,
+      remainingCount: remaining.length,
+      syncedMatchIds,
+      errors,
+    };
+  })();
+
+  try {
+    return await activeFlushPromise;
+  } finally {
+    activeFlushPromise = null;
+  }
+}
+
+export async function reconcileConfirmedRemoteMatches(
+  remoteMatches: MatchSubmissionPayload[]
+): Promise<void> {
+  if (remoteMatches.length === 0) return;
+  const pending = await offlineDb.getPendingMatches();
+  const pendingIds = new Set(pending.map((p) => p.id));
+
+  for (const rm of remoteMatches) {
+    if (pendingIds.has(rm.id)) {
+      await offlineDb.removePendingMatch(rm.id);
+    }
+    await offlineDb.saveLocalMatch({
+      ...rm,
+      synced: true,
+      syncStatus: 'synced',
+      lastSyncError: null,
+    });
+  }
 }
 
 export function getBundledDefaultQuestions(): QuestionRecord[] {

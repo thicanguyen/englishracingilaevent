@@ -5,7 +5,7 @@ import { HowToPlayScreen } from './components/HowToPlayScreen';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
 import { MainMenu } from './components/MainMenu';
 import { OfflineIndicator } from './components/PWAComponents';
-import { ResultScreen } from './components/ResultScreen';
+import { ResultScreen, ResultSyncState } from './components/ResultScreen';
 import { SettingsModal } from './components/SettingsModal';
 import { SetupScreen } from './components/SetupScreen';
 import { SplashScreen } from './components/SplashScreen';
@@ -83,7 +83,9 @@ export default function App() {
   const [questionsBank, setQuestionsBank] = useState<QuestionRecord[]>([]);
   const [maps, setMaps] = useState<RacingMap[]>(DEFAULT_MAPS);
   const [events, setEvents] = useState<EventRecord[]>(DEFAULT_EVENTS);
-  const [lastSyncStatus, setLastSyncStatus] = useState<'synced' | 'queued' | 'syncing'>('synced');
+  const [lastSyncStatus, setLastSyncStatus] = useState<ResultSyncState>('synced');
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [lastSubmission, setLastSubmission] = useState<MatchSubmissionPayload | null>(null);
 
   const [settings, setSettings] = useState<MatchSettings>(() => ({
     playerCount: 2,
@@ -119,16 +121,37 @@ export default function App() {
     return soundEngine.subscribe(setAudioPrefs);
   }, []);
 
-  // Auto-flush IndexedDB offline queue silently whenever connectivity returns
+  // Auto-flush IndexedDB offline queue on app open, reconnect, tab focus, and retry tick
+  const runBackgroundSync = useCallback(async () => {
+    if (!navigator.onLine) return;
+    const res = await flushPendingMatchQueue();
+    if (res.syncedCount > 0 && lastSubmission && res.syncedMatchIds.includes(lastSubmission.id)) {
+      setLastSyncStatus('synced');
+      setLastSyncError(null);
+    }
+  }, [lastSubmission]);
+
   useEffect(() => {
     if (isOnline) {
-      flushPendingMatchQueue().then((res) => {
-        if (res.syncedCount > 0) {
-          setLastSyncStatus('synced');
-        }
-      });
+      runBackgroundSync();
     }
-  }, [isOnline]);
+  }, [isOnline, runBackgroundSync]);
+
+  useEffect(() => {
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        runBackgroundSync();
+      }
+    };
+    window.addEventListener('focus', runBackgroundSync);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    const interval = window.setInterval(runBackgroundSync, 30_000);
+    return () => {
+      window.removeEventListener('focus', runBackgroundSync);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.clearInterval(interval);
+    };
+  }, [runBackgroundSync]);
 
   useEffect(() => {
     try {
@@ -253,11 +276,23 @@ export default function App() {
     submission: MatchSubmissionPayload
   ) => {
     setFinalRacePlayers(playersAtEnd);
+    setLastSubmission(submission);
     setLastSyncStatus('syncing');
+    setLastSyncError(null);
     setScreen('RESULT');
 
     const result = await saveAndSyncMatchResult(submission);
-    setLastSyncStatus(result.synced ? 'synced' : 'queued');
+    setLastSyncStatus(result.status);
+    setLastSyncError(result.errorMessage);
+  };
+
+  const handleRetryLastSync = async () => {
+    if (!lastSubmission) return;
+    setLastSyncStatus('syncing');
+    setLastSyncError(null);
+    const result = await saveAndSyncMatchResult(lastSubmission);
+    setLastSyncStatus(result.status);
+    setLastSyncError(result.errorMessage);
   };
 
   const handleExitToSetup = () => {
@@ -376,6 +411,8 @@ export default function App() {
           racingMap={selectedMap}
           branding={branding}
           syncStatus={lastSyncStatus}
+          syncError={lastSyncError}
+          onRetrySync={handleRetryLastSync}
           onPlayAgain={launchNewRace}
           onNewMatch={handleExitToSetup}
           onHome={handleExitToMenu}

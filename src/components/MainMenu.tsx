@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
-  Flag,
   Music,
   Play,
   Settings,
@@ -10,12 +9,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { PLAYER_COLORS } from '../constants/gameConfig';
+import { getThemeWorld } from '../constants/themeWorlds';
 import { AudioPreferences, EventBranding, MapId, RacingMap } from '../types/game';
 import { soundEngine } from '../utils/sound';
 import { AttractModeOverlay } from './AttractModeOverlay';
-import { CarSprite } from './CarSprite';
-import { ThemeBackdrop, getArcadeThemeMeta } from './ThemeBackdrop';
+import { IlaLogo } from './IlaLogo';
+import { ThemeBackdrop } from './ThemeBackdrop';
+import { WorldShowcaseStage } from './WorldSceneLayers';
 
 interface MainMenuProps {
   branding: EventBranding;
@@ -47,7 +47,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onToggleMusic,
 }) => {
   const [attractActive, setAttractActive] = useState(false);
-  const theme = getArcadeThemeMeta(themeId);
+  const world = getThemeWorld(themeId);
 
   // 60-second idle Attract Mode (only active on Main Menu when modal is closed)
   useEffect(() => {
@@ -79,29 +79,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   return (
     <>
-      <ThemeBackdrop themeId={theme.id} showHorizonScenery>
-        <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-4 sm:py-6 flex flex-col justify-between gap-4">
-          {/* Arcade Header */}
-          <div className="flex items-center justify-between gap-3 shrink-0">
+      <ThemeBackdrop themeId={world.id} showHorizonScenery artworkOpacity={0.68}>
+        <div className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-4 sm:py-5 flex flex-col justify-between gap-3.5">
+          {/* Header with Official ILA 30 Years Logo */}
+          <header className="flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              {branding.logoDataUrl ? (
-                <img
-                  src={branding.logoDataUrl}
-                  alt={branding.centerName}
-                  className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl object-contain bg-white p-1 border-2 border-white/70 shadow-md shrink-0"
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-white text-blue-600 border-2 border-yellow-300 shadow-md flex items-center justify-center shrink-0">
-                  <Flag className="w-6 h-6" />
+              <IlaLogo customLogoUrl={branding.logoDataUrl} size="lg" />
+              <div className="min-w-0 hidden sm:block">
+                <div className="text-base sm:text-lg font-black text-white truncate drop-shadow">
+                  ILA ENGLISH BUZZER RACING
                 </div>
-              )}
-              <div className="min-w-0">
-                <div className="text-base sm:text-xl font-black text-white truncate leading-tight">
-                  {branding.centerName || 'English Buzzer Racing'}
-                </div>
-                <div className="text-xs font-bold text-white/80 truncate">
-                  {branding.eventName} · {theme.label}
+                <div className="text-xs font-bold text-yellow-200 truncate drop-shadow">
+                  {branding.eventName} · {world.label}
                 </div>
               </div>
             </div>
@@ -114,7 +103,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   onToggleMusic();
                   soundEngine.playTapConfirm();
                 }}
-                className="p-2.5 rounded-2xl bg-slate-900/75 hover:bg-slate-900 border-2 border-white/30 text-white transition cursor-pointer"
+                className="p-2.5 rounded-2xl bg-slate-950/75 hover:bg-slate-950 border-2 border-white/35 text-white transition cursor-pointer shadow-md"
                 aria-label={audioPrefs.musicEnabled ? 'Mute music' : 'Unmute music'}
                 title={audioPrefs.musicEnabled ? 'Music On' : 'Music Off'}
               >
@@ -125,22 +114,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 )}
               </button>
             </div>
-          </div>
+          </header>
 
-          {/* Center Game Title + Illustrated Arcade Menu Grid */}
-          <div className="flex-1 flex flex-col justify-center gap-5 sm:gap-6 my-auto animate-arcade-in">
+          {/* Main Title + Play World Showcase + Secondary Actions */}
+          <div className="flex-1 flex flex-col justify-center gap-4 my-auto animate-arcade-in">
             <div className="text-center">
-              <h1 className="text-3xl sm:text-5xl font-black text-white drop-shadow-[0_4px_0_rgba(15,23,42,0.75)] tracking-tight text-balance">
-                ENGLISH <span className="text-yellow-300">BUZZER</span> RACING
+              <h1 className="text-3xl sm:text-5xl font-black text-white drop-shadow-[0_4px_0_rgba(15,23,42,0.8)] tracking-tight text-balance">
+                ILA ENGLISH <span className="text-yellow-300">BUZZER</span> RACING
               </h1>
-              <p className="text-sm sm:text-base font-extrabold text-white/90 mt-1">
+              <p className="text-sm sm:text-base font-extrabold text-white/95 drop-shadow mt-1">
                 Think Fast. Answer Right. Race to Win!
               </p>
             </div>
 
-            {/* 4 Large Illustrated Arcade Action Cards (Play Game Focal Anchor + 3 Secondary) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-              {/* Primary Anchor: PLAY GAME */}
+              {/* Primary Focal Anchor: PLAY GAME with Large Animated World Racing Scene */}
               <button
                 type="button"
                 onClick={() => {
@@ -148,18 +136,18 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   soundEngine.playSelectMode();
                   onPlayGame();
                 }}
-                className="lg:col-span-6 group rounded-3xl bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 text-slate-950 border-4 border-white shadow-[0_8px_0_#B45309,0_18px_30px_rgba(0,0,0,0.35)] p-5 sm:p-7 flex flex-col justify-between gap-4 text-left hover:brightness-105 active:translate-y-1 active:shadow-[0_4px_0_#B45309] transition-all cursor-pointer relative overflow-hidden"
+                className="lg:col-span-7 group rounded-3xl bg-gradient-to-b from-yellow-300 via-amber-400 to-orange-500 text-slate-950 border-4 border-white shadow-[0_8px_0_#B45309,0_20px_35px_rgba(0,0,0,0.4)] p-4 sm:p-5 flex flex-col justify-between gap-3.5 text-left hover:brightness-105 active:translate-y-1 active:shadow-[0_4px_0_#B45309] transition-all cursor-pointer relative overflow-hidden"
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-xs font-black uppercase tracking-widest text-amber-950/80">
-                      2–4 Players Tabletop
+                    <div className="text-xs font-black uppercase tracking-widest text-amber-950/85">
+                      {world.worldSubtitle} · 2–4 Players
                     </div>
-                    <div className="text-3xl sm:text-4xl font-black tracking-tight mt-0.5">
+                    <div className="text-3xl sm:text-4xl font-black tracking-tight mt-0.5 leading-none">
                       PLAY GAME
                     </div>
-                    <p className="text-sm font-extrabold text-slate-900/85 mt-1">
-                      Pick your track, customize racers & start the race!
+                    <p className="text-xs sm:text-sm font-extrabold text-slate-900/85 mt-1">
+                      Choose your track, customize racers & start the race!
                     </p>
                   </div>
                   <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-slate-950 text-yellow-300 flex items-center justify-center shadow-lg shrink-0 group-hover:scale-105 transition-transform">
@@ -167,39 +155,17 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </div>
                 </div>
 
-                {/* Illustrated Mini Track Inside Play Card */}
-                <div
-                  className="w-full h-20 rounded-2xl border-2 border-slate-950/30 relative overflow-hidden flex items-center justify-between px-4"
-                  style={{ backgroundColor: theme.trackAsphalt }}
-                >
-                  <div className="absolute inset-x-0 top-1/2 border-t-2 border-dashed border-white/30" />
-                  <div className="flex items-center gap-3 relative z-10">
-                    <CarSprite
-                      styleId="formula"
-                      colorHex={PLAYER_COLORS[0].hex}
-                      darkHex={PLAYER_COLORS[0].darkHex}
-                      lightHex={PLAYER_COLORS[0].lightHex}
-                      mapId={theme.id}
-                      isMoving
-                      isNitro
-                      className="w-20 h-12"
-                    />
-                    <CarSprite
-                      styleId="kart"
-                      colorHex={PLAYER_COLORS[1].hex}
-                      darkHex={PLAYER_COLORS[1].darkHex}
-                      lightHex={PLAYER_COLORS[1].lightHex}
-                      mapId={theme.id}
-                      isMoving
-                      className="w-18 h-11"
-                    />
-                  </div>
-                  <div className="h-full w-3 checkered-strip relative z-10" />
-                </div>
+                {/* Large Animated Racing Scene Featuring Active Map World */}
+                <WorldShowcaseStage
+                  mapId={world.id}
+                  heightClass="h-44 sm:h-52"
+                  showTrackLabel
+                  className="border-3 border-slate-950/35 shadow-inner"
+                />
               </button>
 
               {/* Right Column: LEADERBOARD, HOW TO PLAY, SETTINGS */}
-              <div className="lg:col-span-6 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-3.5">
+              <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-1 gap-3.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -261,7 +227,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       <div className="text-lg sm:text-xl font-black truncate">SETTINGS</div>
                       <div className="text-xs font-bold text-purple-100 truncate flex items-center gap-1.5">
                         <Music className="w-3.5 h-3.5 shrink-0" />
-                        <span>Music, SFX & theme preview</span>
+                        <span>Music, SFX & world theme</span>
                       </div>
                     </div>
                   </div>
@@ -270,7 +236,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </div>
           </div>
 
-          {/* Bottom Bar: Discreet Corner Admin Button */}
+          {/* Discreet Corner Admin Button */}
           <div className="flex items-center justify-end shrink-0">
             <button
               type="button"
@@ -278,7 +244,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 soundEngine.unlock();
                 onOpenAdmin();
               }}
-              className="px-3 py-1.5 rounded-xl bg-slate-950/45 hover:bg-slate-950/75 border border-white/20 text-white/75 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-slate-950/55 hover:bg-slate-950/85 border border-white/25 text-white/80 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
               aria-label="Open admin console"
             >
               <ShieldCheck className="w-3.5 h-3.5" />

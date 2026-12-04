@@ -164,7 +164,10 @@ export interface MatchPlayerPayload {
   incorrect_answers: number;
   final_distance: number;
   ranking: number;
+  is_winner?: boolean;
 }
+
+export type MatchSyncStatus = 'synced' | 'pending' | 'failed';
 
 export interface MatchSubmissionPayload {
   id: string;
@@ -178,8 +181,11 @@ export interface MatchSubmissionPayload {
   status: 'completed';
   started_at: string;
   completed_at: string;
+  duration_seconds?: number;
   winner_player_id: string;
   players: MatchPlayerPayload[];
   answer_logs: AnswerLogPayload[];
   synced?: boolean;
+  syncStatus?: MatchSyncStatus;
+  lastSyncError?: string | null;
 }
