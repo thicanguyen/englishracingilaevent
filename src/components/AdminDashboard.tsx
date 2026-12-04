@@ -16,6 +16,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Sparkles,
   ToggleLeft,
   ToggleRight,
   Trophy,
@@ -31,6 +32,7 @@ import {
   Difficulty,
   EventBranding,
   EventRecord,
+  MapId,
   MatchSubmissionPayload,
   QuestionRecord,
   RacingMap,
@@ -129,6 +131,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   events,
   onRefreshData,
   onSelectActiveEvent,
+  onUpdateBranding,
   onClose,
 }) => {
   // Authentication state (password held only in memory, never localStorage)
@@ -1235,46 +1238,93 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* MODULE 4: EVENT MANAGEMENT */}
         {activeTab === 'events' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <form
-              onSubmit={handleCreateEvent}
-              className="lg:col-span-4 bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4 h-fit"
-            >
-              <h2 className="text-lg font-black text-slate-900">Create Event</h2>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Event Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newEventName}
-                  onChange={(e) => setNewEventName(e.target.value)}
-                  placeholder="Summer English Cup 2026"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  English Center Name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newCenterName}
-                  onChange={(e) => setNewCenterName(e.target.value)}
-                  placeholder="English Buzzer Racing"
-                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
-                />
-              </div>
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-black text-sm hover:bg-blue-700 cursor-pointer"
+            <div className="lg:col-span-4 space-y-5">
+              <form
+                onSubmit={handleCreateEvent}
+                className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-4 h-fit"
               >
-                Create Event
-              </button>
-            </form>
+                <h2 className="text-lg font-black text-slate-900">Create Event</h2>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Event Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newEventName}
+                    onChange={(e) => setNewEventName(e.target.value)}
+                    placeholder="Summer English Cup 2026"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    English Center Name
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newCenterName}
+                    onChange={(e) => setNewCenterName(e.target.value)}
+                    placeholder="English Buzzer Racing"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-black text-sm hover:bg-blue-700 cursor-pointer"
+                >
+                  Create Event
+                </button>
+              </form>
 
-            <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-3">
+              <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-amber-500" />
+                  <h2 className="text-base font-black text-slate-900">Default Event Theme</h2>
+                </div>
+                <p className="text-xs font-semibold text-slate-500">
+                  Sets the seasonal theme shown on the Splash Screen and Main Menu.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {maps
+                    .filter((m) => m.is_active)
+                    .map((mp) => {
+                      const isCurrentTheme = (branding.defaultTheme || 'classic') === mp.id;
+                      return (
+                        <button
+                          key={mp.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateBranding({
+                              ...branding,
+                              defaultTheme: mp.id as MapId,
+                            });
+                            setStatusBanner(`Default event theme set to "${mp.name}".`);
+                          }}
+                          className={`rounded-xl border-2 p-2 text-left transition cursor-pointer flex items-center gap-2 ${
+                            isCurrentTheme
+                              ? 'border-blue-600 bg-blue-50 text-blue-900'
+                              : 'border-slate-200 hover:border-slate-300 text-slate-800'
+                          }`}
+                        >
+                          <img
+                            src={mp.preview_image}
+                            alt={mp.name}
+                            className="w-8 h-8 rounded-lg object-cover shrink-0 bg-slate-200"
+                            referrerPolicy="no-referrer"
+                          />
+                          <span className="text-xs font-black leading-tight truncate">
+                            {mp.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200 shadow-sm p-5 space-y-3 h-fit">
               <h2 className="text-lg font-black text-slate-900">Events ({events.length})</h2>
               {events.map((ev) => {
                 const evMatches = matches.filter((m) => m.event_id === ev.id);
@@ -1343,7 +1393,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="text-base font-black text-slate-900">{mp.name}</div>
                       <p className="text-xs text-slate-600 mt-0.5">{mp.description}</p>
                     </div>
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
                       <button
                         type="button"
                         onClick={() => setEditingMap(mp)}
@@ -1352,17 +1402,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <Edit3 className="w-3.5 h-3.5" />
                         Edit Map
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleMapActive(mp)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
-                          mp.is_active
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : 'bg-slate-200 text-slate-700'
-                        }`}
-                      >
-                        {mp.is_active ? 'Enabled' : 'Disabled'}
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        {mp.is_active && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateBranding({
+                                ...branding,
+                                defaultTheme: mp.id as MapId,
+                              });
+                              setStatusBanner(`Default event theme set to "${mp.name}".`);
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                              (branding.defaultTheme || 'classic') === mp.id
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {(branding.defaultTheme || 'classic') === mp.id
+                              ? 'Default Theme'
+                              : 'Set Theme'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleToggleMapActive(mp)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-extrabold cursor-pointer ${
+                            mp.is_active
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {mp.is_active ? 'Enabled' : 'Disabled'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>

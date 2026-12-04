@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdminDashboard } from './components/AdminDashboard';
 import { GameArena } from './components/GameArena';
+import { HowToPlayScreen } from './components/HowToPlayScreen';
+import { LeaderboardScreen } from './components/LeaderboardScreen';
+import { MainMenu } from './components/MainMenu';
 import { OfflineIndicator } from './components/PWAComponents';
 import { ResultScreen } from './components/ResultScreen';
+import { SettingsModal } from './components/SettingsModal';
 import { SetupScreen } from './components/SetupScreen';
+import { SplashScreen } from './components/SplashScreen';
 import {
   DEFAULT_BRANDING,
   DEFAULT_EVENTS,
@@ -11,7 +16,6 @@ import {
   DEFAULT_PLAYERS,
 } from './constants/gameConfig';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
-import { offlineDb } from './services/offlineDb';
 import {
   flushPendingMatchQueue,
   loadEventsWithOfflineFallback,
@@ -21,8 +25,10 @@ import {
 } from './services/syncService';
 import {
   ActiveQuestion,
+  AudioPreferences,
   EventBranding,
   EventRecord,
+  MapId,
   MatchSettings,
   MatchSubmissionPayload,
   PlayerState,
@@ -30,11 +36,23 @@ import {
   RacingMap,
 } from './types/game';
 import { getTrackLength, prepareQuestionDeckFromBank } from './utils/questions';
-import { soundEngine } from './utils/sound';
+import {
+  getLobbyTrackForMap,
+  getRaceTrackForMap,
+  soundEngine,
+} from './utils/sound';
 
 const BRANDING_STORAGE_KEY = 'ebr_event_branding_v2';
 
-type AppScreen = 'SETUP' | 'PLAYING' | 'RESULT' | 'ADMIN';
+type AppScreen =
+  | 'SPLASH'
+  | 'MENU'
+  | 'SETUP'
+  | 'PLAYING'
+  | 'RESULT'
+  | 'ADMIN'
+  | 'LEADERBOARD'
+  | 'HOW_TO_PLAY';
 
 function loadStoredBranding(): EventBranding {
   try {
@@ -48,25 +66,33 @@ function loadStoredBranding(): EventBranding {
 
 export default function App() {
   const isOnline = useOnlineStatus();
-  const [screen, setScreen] = useState<AppScreen>('SETUP');
+  const [screen, setScreen] = useState<AppScreen>('SPLASH');
+  const [adminReturnScreen, setAdminReturnScreen] = useState<'MENU' | 'SETUP'>('MENU');
   const [matchKey, setMatchKey] = useState<number>(1);
-  const [muted, setMuted] = useState<boolean>(false);
+  const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() =>
+    soundEngine.isAudioUnlocked()
+  );
+  const [audioPrefs, setAudioPrefs] = useState<AudioPreferences>(() =>
+    soundEngine.getPreferences()
+  );
+  const [showSettings, setShowSettings] = useState<boolean>(false);
+
   const [branding, setBranding] = useState<EventBranding>(() => loadStoredBranding());
+  const [previewThemeOverride, setPreviewThemeOverride] = useState<MapId | null>(null);
 
   const [questionsBank, setQuestionsBank] = useState<QuestionRecord[]>([]);
   const [maps, setMaps] = useState<RacingMap[]>(DEFAULT_MAPS);
   const [events, setEvents] = useState<EventRecord[]>(DEFAULT_EVENTS);
-  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
   const [lastSyncStatus, setLastSyncStatus] = useState<'synced' | 'queued' | 'syncing'>('synced');
 
-  const [settings, setSettings] = useState<MatchSettings>({
+  const [settings, setSettings] = useState<MatchSettings>(() => ({
     playerCount: 2,
     difficulty: 'easy',
     questionCount: 10,
-    mapId: 'classic',
+    mapId: loadStoredBranding().defaultTheme || 'classic',
     reverse3PlayerSeating: false,
     players: DEFAULT_PLAYERS,
-  });
+  }));
 
   const [activeMatchId, setActiveMatchId] = useState<string>('');
   const [activeMatchStart, setActiveMatchStart] = useState<string>('');
@@ -75,36 +101,34 @@ export default function App() {
   const [finalRacePlayers, setFinalRacePlayers] = useState<PlayerState[]>([]);
 
   const refreshAllData = useCallback(async () => {
-    const [loadedQ, loadedM, loadedE, pending] = await Promise.all([
+    const [loadedQ, loadedM, loadedE] = await Promise.all([
       loadQuestionsWithOfflineFallback(),
       loadMapsWithOfflineFallback(true),
       loadEventsWithOfflineFallback(),
-      offlineDb.getPendingMatches(),
     ]);
     setQuestionsBank(loadedQ);
     setMaps(loadedM);
     setEvents(loadedE);
-    setPendingSyncCount(pending.length);
   }, []);
 
   useEffect(() => {
     refreshAllData();
   }, [refreshAllData]);
 
-  // Auto-flush IndexedDB offline queue whenever connectivity returns
-  const syncPendingMatches = useCallback(async () => {
-    const res = await flushPendingMatchQueue();
-    setPendingSyncCount(res.remainingCount);
-    if (res.syncedCount > 0) {
-      setLastSyncStatus('synced');
-    }
+  useEffect(() => {
+    return soundEngine.subscribe(setAudioPrefs);
   }, []);
 
+  // Auto-flush IndexedDB offline queue silently whenever connectivity returns
   useEffect(() => {
     if (isOnline) {
-      syncPendingMatches();
+      flushPendingMatchQueue().then((res) => {
+        if (res.syncedCount > 0) {
+          setLastSyncStatus('synced');
+        }
+      });
     }
-  }, [isOnline, syncPendingMatches]);
+  }, [isOnline]);
 
   useEffect(() => {
     try {
@@ -114,10 +138,52 @@ export default function App() {
     }
   }, [branding]);
 
-  const handleToggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    soundEngine.setMuted(next);
+  const activeMenuTheme: MapId | string =
+    previewThemeOverride || branding.defaultTheme || 'classic';
+
+  // Persistent Global Background Music Manager with crossfades across screens & maps
+  useEffect(() => {
+    if (!audioUnlocked) return;
+    if (screen === 'PLAYING') {
+      soundEngine.playMusic(getRaceTrackForMap(settings.mapId));
+    } else if (screen === 'RESULT') {
+      soundEngine.playMusic('victory');
+    } else if (screen === 'SETUP') {
+      soundEngine.playMusic(getLobbyTrackForMap(settings.mapId));
+    } else if (
+      screen === 'MENU' ||
+      screen === 'HOW_TO_PLAY' ||
+      screen === 'LEADERBOARD' ||
+      screen === 'ADMIN'
+    ) {
+      soundEngine.playMusic(getLobbyTrackForMap(activeMenuTheme));
+    }
+  }, [audioUnlocked, screen, settings.mapId, activeMenuTheme]);
+
+  const handleTapToPlay = () => {
+    soundEngine.unlock();
+    setAudioUnlocked(true);
+    soundEngine.playTapConfirm();
+    soundEngine.playMusic(getLobbyTrackForMap(activeMenuTheme));
+    setScreen('MENU');
+  };
+
+  const handleToggleMuteAll = () => {
+    soundEngine.unlock();
+    setAudioUnlocked(true);
+    soundEngine.setMuted(!soundEngine.isMuted());
+  };
+
+  const handleToggleMusic = () => {
+    soundEngine.unlock();
+    setAudioUnlocked(true);
+    soundEngine.setMusicEnabled(!audioPrefs.musicEnabled);
+  };
+
+  const handleToggleSfx = () => {
+    soundEngine.unlock();
+    setAudioUnlocked(true);
+    soundEngine.setSfxEnabled(!audioPrefs.sfxEnabled);
   };
 
   const handleSelectEvent = (ev: EventRecord) => {
@@ -129,8 +195,24 @@ export default function App() {
     }));
   };
 
+  const handleUpdateBranding = (next: EventBranding) => {
+    setBranding(next);
+    if (next.defaultTheme && next.defaultTheme !== branding.defaultTheme) {
+      setPreviewThemeOverride(null);
+      setSettings((prev) => ({ ...prev, mapId: next.defaultTheme! }));
+    }
+  };
+
+  const handlePreviewTheme = (mapId: MapId) => {
+    soundEngine.unlock();
+    setAudioUnlocked(true);
+    setPreviewThemeOverride(mapId);
+    setSettings((prev) => ({ ...prev, mapId }));
+  };
+
   const launchNewRace = async () => {
     soundEngine.unlock();
+    setAudioUnlocked(true);
     const bank =
       questionsBank.length > 0 ? questionsBank : await loadQuestionsWithOfflineFallback();
     const deck = prepareQuestionDeckFromBank(
@@ -175,7 +257,6 @@ export default function App() {
     setScreen('RESULT');
 
     const result = await saveAndSyncMatchResult(submission);
-    setPendingSyncCount(result.pendingCount);
     setLastSyncStatus(result.synced ? 'synced' : 'queued');
   };
 
@@ -186,30 +267,85 @@ export default function App() {
     setScreen('SETUP');
   };
 
+  const handleExitToMenu = () => {
+    setActiveDeck([]);
+    setInitialRacePlayers([]);
+    setFinalRacePlayers([]);
+    setScreen('MENU');
+  };
+
   const selectedMap =
     maps.find((m) => m.id === settings.mapId && m.is_active) ||
     maps.find((m) => m.is_active) ||
     DEFAULT_MAPS[0];
 
   const trackLength = getTrackLength(settings.questionCount);
+  const isArenaMuted = !audioPrefs.musicEnabled && !audioPrefs.sfxEnabled;
 
   return (
     <>
+      {screen === 'SPLASH' && (
+        <SplashScreen
+          branding={branding}
+          themeId={activeMenuTheme}
+          onTapToPlay={handleTapToPlay}
+        />
+      )}
+
+      {screen === 'MENU' && (
+        <MainMenu
+          branding={branding}
+          themeId={activeMenuTheme}
+          maps={maps}
+          audioPrefs={audioPrefs}
+          isSettingsOpen={showSettings}
+          onPlayGame={() => setScreen('SETUP')}
+          onOpenLeaderboard={() => setScreen('LEADERBOARD')}
+          onOpenHowToPlay={() => setScreen('HOW_TO_PLAY')}
+          onOpenSettings={() => setShowSettings(true)}
+          onOpenAdmin={() => {
+            setAdminReturnScreen('MENU');
+            setScreen('ADMIN');
+          }}
+          onToggleMusic={handleToggleMusic}
+        />
+      )}
+
       {screen === 'SETUP' && (
         <SetupScreen
           settings={settings}
           branding={branding}
           maps={maps}
           events={events}
-          muted={muted}
-          pendingSyncCount={pendingSyncCount}
-          isOnline={isOnline}
-          onToggleMute={handleToggleMute}
+          audioPrefs={audioPrefs}
+          onToggleMusic={handleToggleMusic}
+          onToggleSfx={handleToggleSfx}
           onUpdateSettings={setSettings}
           onSelectEvent={handleSelectEvent}
-          onSyncNow={syncPendingMatches}
-          onOpenAdmin={() => setScreen('ADMIN')}
+          onBackToMenu={handleExitToMenu}
+          onOpenAdmin={() => {
+            setAdminReturnScreen('SETUP');
+            setScreen('ADMIN');
+          }}
           onStartRace={launchNewRace}
+        />
+      )}
+
+      {screen === 'LEADERBOARD' && (
+        <LeaderboardScreen
+          themeId={activeMenuTheme}
+          branding={branding}
+          maps={maps}
+          onBack={() => setScreen('MENU')}
+          onPlayNow={() => setScreen('SETUP')}
+        />
+      )}
+
+      {screen === 'HOW_TO_PLAY' && (
+        <HowToPlayScreen
+          themeId={activeMenuTheme}
+          onBack={() => setScreen('MENU')}
+          onPlayNow={() => setScreen('SETUP')}
         />
       )}
 
@@ -225,8 +361,8 @@ export default function App() {
           racingMap={selectedMap}
           trackLength={trackLength}
           branding={branding}
-          muted={muted}
-          onToggleMute={handleToggleMute}
+          muted={isArenaMuted}
+          onToggleMute={handleToggleMuteAll}
           onRestartMatch={launchNewRace}
           onExitToSetup={handleExitToSetup}
           onFinishRace={handleFinishRace}
@@ -242,7 +378,7 @@ export default function App() {
           syncStatus={lastSyncStatus}
           onPlayAgain={launchNewRace}
           onNewMatch={handleExitToSetup}
-          onHome={handleExitToSetup}
+          onHome={handleExitToMenu}
         />
       )}
 
@@ -254,8 +390,33 @@ export default function App() {
           events={events}
           onRefreshData={refreshAllData}
           onSelectActiveEvent={handleSelectEvent}
-          onUpdateBranding={setBranding}
-          onClose={() => setScreen('SETUP')}
+          onUpdateBranding={handleUpdateBranding}
+          onClose={() => setScreen(adminReturnScreen)}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          audioPrefs={audioPrefs}
+          activeThemeId={activeMenuTheme}
+          maps={maps}
+          onChangeMusicEnabled={(enabled) => {
+            soundEngine.unlock();
+            setAudioUnlocked(true);
+            soundEngine.setMusicEnabled(enabled);
+          }}
+          onChangeSfxEnabled={(enabled) => {
+            soundEngine.unlock();
+            setAudioUnlocked(true);
+            soundEngine.setSfxEnabled(enabled);
+          }}
+          onChangeMusicVolume={(vol) => {
+            soundEngine.unlock();
+            setAudioUnlocked(true);
+            soundEngine.setMusicVolume(vol);
+          }}
+          onPreviewTheme={handlePreviewTheme}
+          onClose={() => setShowSettings(false)}
         />
       )}
 

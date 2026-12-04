@@ -109,6 +109,13 @@ export interface EventBranding {
   centerName: string;
   logoDataUrl: string | null;
   brandColor: string;
+  defaultTheme?: MapId;
+}
+
+export interface AudioPreferences {
+  musicEnabled: boolean;
+  sfxEnabled: boolean;
+  musicVolume: number;
 }
 
 export interface MatchSettings {

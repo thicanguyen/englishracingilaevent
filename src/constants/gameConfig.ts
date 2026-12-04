@@ -158,6 +158,7 @@ export const DEFAULT_BRANDING: EventBranding = {
   centerName: 'English Buzzer Racing',
   logoDataUrl: null,
   brandColor: '#2563EB',
+  defaultTheme: 'classic',
 };
 
 export const READING_DURATION_MS = 2000;

@@ -3,21 +3,22 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpDown,
+  Award,
   Check,
-  CloudOff,
-  CloudUpload,
-  Flag,
-  MapPin,
+  Crown,
+  Flame,
+  Gauge,
+  Home,
+  Music,
   Play,
+  Shield,
   ShieldCheck,
-  Trophy,
-  Users,
   Volume2,
   VolumeX,
-  Zap,
 } from 'lucide-react';
 import { CAR_STYLES, PLAYER_COLORS } from '../constants/gameConfig';
 import {
+  AudioPreferences,
   Difficulty,
   EventBranding,
   EventRecord,
@@ -26,77 +27,174 @@ import {
   QuestionCount,
   RacingMap,
 } from '../types/game';
+import { soundEngine } from '../utils/sound';
 import { CarSprite } from './CarSprite';
-import { PWAInstallButton } from './PWAComponents';
+import { ThemeBackdrop, getArcadeThemeMeta } from './ThemeBackdrop';
 
 interface SetupScreenProps {
   settings: MatchSettings;
   branding: EventBranding;
   maps: RacingMap[];
   events: EventRecord[];
-  muted: boolean;
-  pendingSyncCount: number;
-  isOnline: boolean;
-  onToggleMute: () => void;
+  audioPrefs: AudioPreferences;
+  onToggleMusic: () => void;
+  onToggleSfx: () => void;
   onUpdateSettings: (next: MatchSettings) => void;
   onSelectEvent: (ev: EventRecord) => void;
-  onSyncNow: () => void;
+  onBackToMenu: () => void;
   onOpenAdmin: () => void;
   onStartRace: () => void;
 }
 
-const STEP_LABELS = ['Players', 'Difficulty', 'Map', 'Racers'];
+const STEP_LABELS = ['Players', 'Challenge', 'Track', 'Racers'];
 
 const DIFFICULTY_OPTIONS: {
   id: Difficulty;
   title: string;
+  subtitle: string;
   desc: string;
-  badge: string;
-  style: string;
+  levelBars: number;
+  cardClass: string;
+  selectedClass: string;
+  badgeClass: string;
+  icon: 'rookie' | 'pro' | 'champion';
 }[] = [
   {
     id: 'easy',
-    title: 'Easy',
-    desc: 'Basic vocabulary, animals, colors, numbers & objects',
-    badge: 'Ages 6–9',
-    style: 'border-emerald-500 bg-emerald-50 text-emerald-950',
+    title: 'Easy — Rookie',
+    subtitle: 'Ages 6–9',
+    desc: 'Basic English',
+    levelBars: 1,
+    cardClass: 'from-emerald-600/90 to-green-800/95 border-emerald-300/70',
+    selectedClass: 'ring-4 ring-yellow-300 shadow-[0_10px_0_#14532D] scale-[1.02] border-white',
+    badgeClass: 'bg-emerald-300 text-emerald-950',
+    icon: 'rookie',
   },
   {
     id: 'medium',
-    title: 'Medium',
-    desc: 'Everyday English, sentence completion & basic grammar',
-    badge: 'Ages 9–12',
-    style: 'border-amber-500 bg-amber-50 text-amber-950',
+    title: 'Medium — Pro Racer',
+    subtitle: 'Ages 9–12',
+    desc: 'Everyday English and grammar',
+    levelBars: 2,
+    cardClass: 'from-orange-500/95 to-amber-700/95 border-orange-200/75',
+    selectedClass: 'ring-4 ring-yellow-300 shadow-[0_10px_0_#9A3412] scale-[1.02] border-white',
+    badgeClass: 'bg-amber-200 text-amber-950',
+    icon: 'pro',
   },
   {
     id: 'hard',
-    title: 'Hard',
-    desc: 'Advanced vocabulary, grammar & reading comprehension',
-    badge: 'Ages 12–15',
-    style: 'border-rose-500 bg-rose-50 text-rose-950',
+    title: 'Hard — Champion',
+    subtitle: 'Ages 12–15',
+    desc: 'Advanced English',
+    levelBars: 3,
+    cardClass: 'from-purple-600/95 to-fuchsia-800/95 border-purple-200/75',
+    selectedClass: 'ring-4 ring-yellow-300 shadow-[0_10px_0_#581C87] scale-[1.02] border-white',
+    badgeClass: 'bg-purple-200 text-purple-950',
+    icon: 'champion',
   },
 ];
+
+const PLAYER_MODE_CARDS: {
+  count: 2 | 3 | 4;
+  label: string;
+  seatingText: string;
+  gradient: string;
+  shadowHex: string;
+}[] = [
+  {
+    count: 2,
+    label: 'Head-to-Head',
+    seatingText: '1 Top vs 1 Bottom',
+    gradient: 'from-sky-500 to-blue-700',
+    shadowHex: '#1E3A8A',
+  },
+  {
+    count: 3,
+    label: 'Triple Challenge',
+    seatingText: '1 Top vs 2 Bottom',
+    gradient: 'from-emerald-500 to-teal-700',
+    shadowHex: '#115E59',
+  },
+  {
+    count: 4,
+    label: 'Grand Prix',
+    seatingText: '2 Top vs 2 Bottom',
+    gradient: 'from-rose-500 to-red-700',
+    shadowHex: '#991B1B',
+  },
+];
+
+const SeatingDiagram: React.FC<{ count: 2 | 3 | 4; reversed3P?: boolean }> = ({
+  count,
+  reversed3P = false,
+}) => {
+  const topDots =
+    count === 2 ? [PLAYER_COLORS[0]] : count === 3 ? (reversed3P ? [PLAYER_COLORS[0], PLAYER_COLORS[1]] : [PLAYER_COLORS[0]]) : [PLAYER_COLORS[0], PLAYER_COLORS[1]];
+  const bottomDots =
+    count === 2
+      ? [PLAYER_COLORS[1]]
+      : count === 3
+      ? reversed3P
+        ? [PLAYER_COLORS[2]]
+        : [PLAYER_COLORS[1], PLAYER_COLORS[2]]
+      : [PLAYER_COLORS[2], PLAYER_COLORS[3]];
+
+  return (
+    <div className="w-full max-w-[170px] mx-auto rounded-2xl bg-slate-950/65 border border-white/25 px-3 py-2 flex flex-col items-center gap-1.5">
+      <div className="flex items-center justify-center gap-2">
+        {topDots.map((c, idx) => (
+          <span
+            key={c.id}
+            style={{ backgroundColor: c.hex }}
+            className="w-5 h-5 rounded-md border border-white text-[10px] font-black text-white flex items-center justify-center rotate-180"
+          >
+            {idx + 1}
+          </span>
+        ))}
+      </div>
+      <div className="w-full h-3.5 rounded-md bg-slate-700 border border-white/30 flex items-center justify-center">
+        <span className="text-[8px] font-black uppercase tracking-wider text-white/80">
+          iPad Arena
+        </span>
+      </div>
+      <div className="flex items-center justify-center gap-2">
+        {bottomDots.map((c, idx) => (
+          <span
+            key={c.id}
+            style={{ backgroundColor: c.hex }}
+            className="w-5 h-5 rounded-md border border-white text-[10px] font-black text-white flex items-center justify-center"
+          >
+            {topDots.length + idx + 1}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 export const SetupScreen: React.FC<SetupScreenProps> = ({
   settings,
   branding,
   maps,
   events,
-  muted,
-  pendingSyncCount,
-  isOnline,
-  onToggleMute,
+  audioPrefs,
+  onToggleMusic,
+  onToggleSfx,
   onUpdateSettings,
   onSelectEvent,
-  onSyncNow,
+  onBackToMenu,
   onOpenAdmin,
   onStartRace,
 }) => {
   const [step, setStep] = useState<number>(1);
   const activeMaps = maps.filter((m) => m.is_active);
   const activePlayers = settings.players.slice(0, settings.playerCount);
+  const selectedMap =
+    activeMaps.find((m) => m.id === settings.mapId) || activeMaps[0] || maps[0];
+  const theme = getArcadeThemeMeta(settings.mapId);
 
   const handlePlayerCountChange = (count: 2 | 3 | 4) => {
+    soundEngine.playSelectMode();
     const nextPlayers = settings.players.map((p, idx) => {
       if (count === 2) {
         return { ...p, seatingSide: idx === 0 ? ('top' as const) : ('bottom' as const) };
@@ -117,6 +215,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   };
 
   const handleReverse3PlayerSeating = () => {
+    soundEngine.playTapConfirm();
     const nextRev = !settings.reverse3PlayerSeating;
     const nextPlayers = settings.players.map((p, idx) => ({
       ...p,
@@ -136,11 +235,11 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   };
 
   const handleTogglePlayerSide = (index: number) => {
+    soundEngine.playTapConfirm();
     const updated = [...settings.players];
     const currentSide = updated[index].seatingSide;
     const targetSide = currentSide === 'top' ? 'bottom' : 'top';
 
-    // Swap with another active player on the target side to preserve tabletop balance
     const swapIdx = updated.findIndex(
       (p, i) => i < settings.playerCount && i !== index && p.seatingSide === targetSide
     );
@@ -168,233 +267,312 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
     onUpdateSettings({ ...settings, players: updated });
   };
 
-  return (
-    <div className="min-h-dvh w-full bg-slate-100 flex flex-col">
-      {/* Top Header */}
-      <header className="w-full bg-white border-b border-slate-200 px-4 md:px-6 py-3 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          {branding.logoDataUrl ? (
-            <img
-              src={branding.logoDataUrl}
-              alt={branding.centerName}
-              className="w-10 h-10 rounded-xl object-contain border border-slate-200 bg-white p-0.5 shrink-0"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div
-              style={{ backgroundColor: branding.brandColor }}
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0"
-            >
-              <Flag className="w-5 h-5" />
-            </div>
-          )}
-          <div className="min-w-0">
-            <h1 className="text-base md:text-xl font-black text-slate-900 truncate leading-tight">
-              {branding.centerName || 'English Buzzer Racing'}
-            </h1>
-            <p className="text-xs font-semibold text-slate-500 truncate">
-              {branding.eventName} · Think Fast. Answer Right. Race to Win!
-            </p>
-          </div>
-        </div>
+  const goToStep = (nextStep: number) => {
+    soundEngine.playTapConfirm();
+    setStep(nextStep);
+  };
 
-        <div className="flex items-center gap-2 shrink-0">
-          {pendingSyncCount > 0 && (
+  return (
+    <ThemeBackdrop themeId={theme.id} showHorizonScenery={false}>
+      {/* Top Arcade Lobby Header + Stepper */}
+      <header className="w-full max-w-6xl mx-auto px-3 sm:px-6 pt-3 pb-2 flex flex-col gap-2.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playTapConfirm();
+              onBackToMenu();
+            }}
+            className="px-3.5 py-2 rounded-2xl bg-slate-950/65 hover:bg-slate-950 border-2 border-white/25 text-white text-xs sm:text-sm font-black flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Home className="w-4 h-4" />
+            <span>Menu</span>
+          </button>
+
+          {/* 4-Step Arcade Pit Stop Stepper */}
+          <div className="flex-1 max-w-xl grid grid-cols-4 gap-1.5">
+            {STEP_LABELS.map((label, idx) => {
+              const num = idx + 1;
+              const active = step === num;
+              const completed = step > num;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => goToStep(num)}
+                  className={`py-2 px-2 rounded-2xl text-[11px] sm:text-xs font-black flex items-center justify-center gap-1.5 border-2 transition cursor-pointer ${
+                    active
+                      ? 'bg-yellow-300 text-slate-950 border-white shadow-md scale-[1.02]'
+                      : completed
+                      ? 'bg-emerald-500 text-white border-emerald-200'
+                      : 'bg-slate-950/55 text-white/75 border-white/20 hover:bg-slate-900/80'
+                  }`}
+                >
+                  <span
+                    className={`w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${
+                      active
+                        ? 'bg-slate-950 text-yellow-300'
+                        : completed
+                        ? 'bg-white text-emerald-700'
+                        : 'bg-white/20 text-white'
+                    }`}
+                  >
+                    {completed ? <Check className="w-3 h-3" /> : num}
+                  </span>
+                  <span className="truncate hidden sm:inline">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Audio Quick Controls + Discreet Admin */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={onSyncNow}
-              className="flex items-center gap-1.5 rounded-xl bg-amber-100 border border-amber-300 px-3 py-2 text-xs font-extrabold text-amber-900 hover:bg-amber-200 transition cursor-pointer"
-              title="Sync offline matches to Supabase"
+              onClick={() => {
+                soundEngine.unlock();
+                onToggleMusic();
+                soundEngine.playTapConfirm();
+              }}
+              className="p-2 rounded-xl bg-slate-950/60 hover:bg-slate-950 border border-white/25 text-white cursor-pointer"
+              aria-label={audioPrefs.musicEnabled ? 'Disable music' : 'Enable music'}
+              title={audioPrefs.musicEnabled ? 'Music On' : 'Music Off'}
             >
-              {isOnline ? <CloudUpload className="w-4 h-4" /> : <CloudOff className="w-4 h-4" />}
-              <span>{pendingSyncCount} Pending</span>
+              <Music
+                className={`w-4 h-4 ${
+                  audioPrefs.musicEnabled ? 'text-yellow-300' : 'text-slate-400'
+                }`}
+              />
             </button>
-          )}
-          <PWAInstallButton />
-          <button
-            type="button"
-            onClick={onOpenAdmin}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-50 active:scale-95 transition whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <ShieldCheck className="w-4 h-4 text-blue-600" />
-            Admin
-          </button>
-          <button
-            type="button"
-            onClick={onToggleMute}
-            className="p-2 rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition cursor-pointer"
-            aria-label={muted ? 'Unmute sound' : 'Mute sound'}
-          >
-            {muted ? <VolumeX className="w-4 h-4 text-rose-600" /> : <Volume2 className="w-4 h-4" />}
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.unlock();
+                onToggleSfx();
+              }}
+              className="p-2 rounded-xl bg-slate-950/60 hover:bg-slate-950 border border-white/25 text-white cursor-pointer"
+              aria-label={audioPrefs.sfxEnabled ? 'Mute sound effects' : 'Enable sound effects'}
+              title={audioPrefs.sfxEnabled ? 'SFX On' : 'SFX Off'}
+            >
+              {audioPrefs.sfxEnabled ? (
+                <Volume2 className="w-4 h-4 text-emerald-300" />
+              ) : (
+                <VolumeX className="w-4 h-4 text-rose-300" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="p-2 rounded-xl bg-slate-950/45 hover:bg-slate-950 border border-white/15 text-white/70 hover:text-white cursor-pointer"
+              aria-label="Admin settings"
+              title="Admin"
+            >
+              <ShieldCheck className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* 4-Step Progress Bar */}
-      <div className="bg-white border-b border-slate-200 px-4 py-3 shrink-0">
-        <div className="max-w-4xl mx-auto grid grid-cols-4 gap-2">
-          {STEP_LABELS.map((label, idx) => {
-            const num = idx + 1;
-            const active = step === num;
-            const completed = step > num;
-            return (
-              <button
-                key={label}
-                type="button"
-                onClick={() => setStep(num)}
-                className={`flex items-center justify-center gap-2 py-2 px-2.5 rounded-xl text-xs md:text-sm font-extrabold transition cursor-pointer ${
-                  active
-                    ? 'bg-slate-900 text-white shadow-sm'
-                    : completed
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                    : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
-                }`}
-              >
-                <span
-                  className={`w-5 h-5 rounded-full text-[11px] font-black flex items-center justify-center shrink-0 ${
-                    active
-                      ? 'bg-white text-slate-900'
-                      : completed
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-300 text-slate-700'
-                  }`}
-                >
-                  {completed ? <Check className="w-3 h-3" /> : num}
-                </span>
-                <span className="truncate">{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Main Step Body */}
-      <main className="flex-1 max-w-5xl w-full mx-auto p-4 md:p-6 flex flex-col justify-between gap-4">
-        {/* STEP 1: NUMBER OF PLAYERS */}
+      {/* Main Step Stage */}
+      <main className="flex-1 max-w-6xl w-full mx-auto px-3 sm:px-6 pb-4 pt-1 flex flex-col justify-between gap-3 min-h-0">
+        {/* STEP 1: CHOOSE YOUR RACE */}
         {step === 1 && (
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 md:p-8 flex-1 flex flex-col justify-between gap-6">
-            <div>
-              <div className="flex items-center gap-2 text-blue-600 text-xs font-black uppercase tracking-wider mb-1">
-                <Users className="w-4 h-4" />
-                Step 1 of 4
-              </div>
-              <h2 className="text-2xl md:text-3xl font-black text-slate-900">
-                Select Number of Players
+          <div
+            key="step-1"
+            className="flex-1 flex flex-col justify-between gap-3 sm:gap-4 min-h-0 animate-arcade-in"
+          >
+            <div className="text-center shrink-0">
+              <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white drop-shadow-[0_4px_0_rgba(15,23,42,0.7)] text-balance">
+                CHOOSE YOUR RACE
               </h2>
-              <p className="text-sm text-slate-600 mt-1">
-                Tabletop mode places players on opposite sides of the iPad flat on a table.
+              <p className="text-xs sm:text-sm font-bold text-white/85 mt-1">
+                Pick how many racers will compete around the iPad table!
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 my-auto">
-              {([2, 3, 4] as const).map((count) => {
-                const selected = settings.playerCount === count;
-                const layoutDesc =
-                  count === 2
-                    ? '1 Top vs 1 Bottom'
-                    : count === 3
-                    ? '1 Top vs 2 Bottom (reversible)'
-                    : '2 Top vs 2 Bottom';
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-5 my-auto">
+              {PLAYER_MODE_CARDS.map((mode) => {
+                const selected = settings.playerCount === mode.count;
+                const carsToShow = settings.players.slice(0, mode.count);
                 return (
                   <button
-                    key={count}
+                    key={mode.count}
                     type="button"
-                    onClick={() => handlePlayerCountChange(count)}
-                    style={
+                    onClick={() => handlePlayerCountChange(mode.count)}
+                    style={{
+                      boxShadow: selected
+                        ? `0 10px 0 ${mode.shadowHex}, 0 20px 30px rgba(0,0,0,0.35)`
+                        : `0 6px 0 ${mode.shadowHex}`,
+                    }}
+                    className={`rounded-3xl bg-gradient-to-b ${mode.gradient} border-4 p-4 sm:p-5 text-center flex flex-col items-center justify-between gap-3 transition-all cursor-pointer relative overflow-hidden ${
                       selected
-                        ? { borderColor: branding.brandColor, backgroundColor: `${branding.brandColor}12` }
-                        : undefined
-                    }
-                    className={`rounded-3xl border-3 p-6 text-center transition flex flex-col items-center justify-center gap-3 cursor-pointer ${
-                      selected
-                        ? 'shadow-md scale-[1.02]'
-                        : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+                        ? 'border-yellow-300 ring-4 ring-yellow-300/60 scale-[1.03]'
+                        : 'border-white/50 opacity-90 hover:opacity-100 hover:scale-[1.01]'
                     }`}
                   >
-                    <div
-                      className="w-14 h-14 rounded-2xl flex items-center justify-center text-white text-2xl font-black shadow-sm"
-                      style={{ backgroundColor: selected ? branding.brandColor : '#64748B' }}
-                    >
-                      {count}
-                    </div>
+                    {selected && (
+                      <div className="absolute top-3 right-3 w-8 h-8 rounded-full bg-yellow-300 text-slate-950 flex items-center justify-center shadow-md">
+                        <Check className="w-5 h-5" />
+                      </div>
+                    )}
+
                     <div>
-                      <div className="text-xl font-black text-slate-900">{count} Players</div>
-                      <div className="text-xs font-bold text-slate-500 mt-1">{layoutDesc}</div>
+                      <div className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                        {mode.count} PLAYERS
+                      </div>
+                      <div className="text-sm sm:text-base font-black text-yellow-200 mt-0.5">
+                        {mode.label}
+                      </div>
+                    </div>
+
+                    {/* Car Lineup */}
+                    <div className="w-full py-2 px-1 rounded-2xl bg-slate-950/45 border border-white/20 flex items-center justify-center flex-wrap gap-1">
+                      {carsToShow.map((p, cIdx) => {
+                        const col =
+                          PLAYER_COLORS.find((c) => c.id === p.colorId) || PLAYER_COLORS[cIdx];
+                        return (
+                          <CarSprite
+                            key={p.id}
+                            styleId={p.carStyle}
+                            colorHex={col.hex}
+                            darkHex={col.darkHex}
+                            lightHex={col.lightHex}
+                            mapId={settings.mapId}
+                            isMoving={selected}
+                            isNitro={selected && cIdx === 0}
+                            className="w-16 h-10 sm:w-18 sm:h-11"
+                          />
+                        );
+                      })}
+                    </div>
+
+                    <div className="w-full space-y-1.5">
+                      <SeatingDiagram
+                        count={mode.count}
+                        reversed3P={settings.reverse3PlayerSeating}
+                      />
+                      <div className="text-xs font-extrabold text-white/90">
+                        {mode.count === 3 && settings.reverse3PlayerSeating
+                          ? '2 Top vs 1 Bottom'
+                          : mode.seatingText}
+                      </div>
                     </div>
                   </button>
                 );
               })}
             </div>
 
-            {/* Event Assignment Selector */}
-            <div className="pt-4 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs font-bold text-slate-600">
-                Assign Race to Event:
+            {/* Compact Event Selector for Hosts */}
+            {events.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-2.5 text-xs font-bold text-white/85 shrink-0">
+                <span>Event:</span>
+                <select
+                  value={branding.eventId}
+                  onChange={(e) => {
+                    const ev = events.find((item) => item.id === e.target.value);
+                    if (ev) onSelectEvent(ev);
+                  }}
+                  className="rounded-xl bg-slate-950/75 border border-white/30 px-3 py-1.5 text-xs font-black text-white focus:outline-none focus:ring-2 focus:ring-yellow-300"
+                >
+                  {events.map((ev) => (
+                    <option key={ev.id} value={ev.id} className="bg-slate-900 text-white">
+                      {ev.name} ({ev.center_name})
+                    </option>
+                  ))}
+                </select>
               </div>
-              <select
-                value={branding.eventId}
-                onChange={(e) => {
-                  const ev = events.find((item) => item.id === e.target.value);
-                  if (ev) onSelectEvent(ev);
-                }}
-                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                {events.map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    {ev.name} ({ev.center_name})
-                  </option>
-                ))}
-              </select>
-            </div>
+            )}
           </div>
         )}
 
-        {/* STEP 2: DIFFICULTY & QUESTION COUNT */}
+        {/* STEP 2: CHOOSE YOUR CHALLENGE */}
         {step === 2 && (
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 md:p-8 flex-1 flex flex-col justify-between gap-6">
-            <div>
-              <div className="flex items-center gap-2 text-blue-600 text-xs font-black uppercase tracking-wider mb-1">
-                <Trophy className="w-4 h-4" />
-                Step 2 of 4
-              </div>
-              <h2 className="text-2xl md:text-3xl font-black text-slate-900">
-                Select Difficulty & Race Length
+          <div
+            key="step-2"
+            className="flex-1 flex flex-col justify-between gap-3 sm:gap-4 min-h-0 animate-arcade-in"
+          >
+            <div className="text-center shrink-0">
+              <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white drop-shadow-[0_4px_0_rgba(15,23,42,0.7)] text-balance">
+                CHOOSE YOUR CHALLENGE
               </h2>
-              <p className="text-sm text-slate-600 mt-1">
-                Questions are randomly selected from 300+ active items and never repeat in a match.
+              <p className="text-xs sm:text-sm font-bold text-white/85 mt-1">
+                Pick your English racing tier and number of laps!
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 my-auto">
               {DIFFICULTY_OPTIONS.map((opt) => {
                 const selected = settings.difficulty === opt.id;
                 return (
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => onUpdateSettings({ ...settings, difficulty: opt.id })}
-                    className={`rounded-3xl border-3 p-5 text-left transition flex flex-col justify-between gap-3 cursor-pointer ${
+                    onClick={() => {
+                      soundEngine.playSelectDifficulty(opt.id);
+                      onUpdateSettings({ ...settings, difficulty: opt.id });
+                    }}
+                    className={`rounded-3xl bg-gradient-to-b ${opt.cardClass} border-4 p-5 text-left flex flex-col justify-between gap-4 transition-all cursor-pointer ${
                       selected
-                        ? `${opt.style} shadow-md scale-[1.02]`
-                        : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
+                        ? opt.selectedClass
+                        : 'opacity-90 hover:opacity-100 hover:scale-[1.01]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xl font-black">{opt.title}</span>
-                      <span className="text-xs font-extrabold opacity-75">{opt.badge}</span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="w-14 h-14 rounded-2xl bg-slate-950/40 border-2 border-white/50 flex items-center justify-center shrink-0">
+                        {opt.icon === 'rookie' && <Shield className="w-8 h-8 text-emerald-200" />}
+                        {opt.icon === 'pro' && <Flame className="w-8 h-8 text-yellow-200" />}
+                        {opt.icon === 'champion' && <Crown className="w-8 h-8 text-yellow-300" />}
+                      </div>
+
+                      <div className="flex flex-col items-end gap-1">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-lg text-[11px] font-black ${opt.badgeClass}`}
+                        >
+                          {opt.subtitle}
+                        </span>
+                        {/* Visual Speed Difficulty Bars */}
+                        <div className="flex items-center gap-1 pt-1" aria-hidden="true">
+                          {[1, 2, 3].map((bar) => (
+                            <span
+                              key={bar}
+                              className={`w-4 h-2 rounded-full ${
+                                bar <= opt.levelBars ? 'bg-yellow-300' : 'bg-white/25'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
                     </div>
-                    <p className="text-xs font-semibold opacity-85 leading-relaxed">{opt.desc}</p>
+
+                    <div>
+                      <div className="text-xl sm:text-2xl font-black text-white leading-tight">
+                        {opt.title}
+                      </div>
+                      <p className="text-sm font-bold text-white/90 mt-1">{opt.desc}</p>
+                    </div>
+
+                    <div className="pt-2 border-t border-white/20 flex items-center justify-between text-xs font-black text-white/90">
+                      <span className="inline-flex items-center gap-1">
+                        <Gauge className="w-4 h-4" />
+                        Level {opt.levelBars} / 3
+                      </span>
+                      {selected && (
+                        <span className="inline-flex items-center gap-1 text-yellow-300">
+                          <Check className="w-4 h-4" /> Selected
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })}
             </div>
 
-            <div>
-              <div className="flex items-center gap-2 mb-2.5">
-                <Zap className="w-4 h-4 text-slate-700" />
-                <span className="text-sm font-black text-slate-800">Number of Questions</span>
+            {/* Race Length (Laps / Questions) */}
+            <div className="rounded-3xl bg-slate-950/60 border-2 border-white/20 p-3.5 sm:p-4 shrink-0">
+              <div className="text-xs sm:text-sm font-black text-yellow-300 mb-2 text-center uppercase tracking-wider">
+                Race Length (Questions)
               </div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2.5">
                 {([10, 15, 20] as QuestionCount[]).map((qCount) => {
                   const active = settings.questionCount === qCount;
                   const est = qCount === 10 ? '~3 min' : qCount === 15 ? '~4 min' : '~5 min';
@@ -402,20 +580,18 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                     <button
                       key={qCount}
                       type="button"
-                      onClick={() => onUpdateSettings({ ...settings, questionCount: qCount })}
-                      style={
+                      onClick={() => {
+                        soundEngine.playTapConfirm();
+                        onUpdateSettings({ ...settings, questionCount: qCount });
+                      }}
+                      className={`py-2.5 px-3 rounded-2xl border-2 text-center transition cursor-pointer ${
                         active
-                          ? { borderColor: branding.brandColor, backgroundColor: `${branding.brandColor}14` }
-                          : undefined
-                      }
-                      className={`py-3.5 px-4 rounded-2xl border-2 text-center transition cursor-pointer ${
-                        active
-                          ? 'text-slate-900 shadow-sm'
-                          : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                          ? 'bg-yellow-300 text-slate-950 border-white shadow-md scale-[1.02]'
+                          : 'bg-slate-900/75 text-white border-white/20 hover:border-white/50'
                       }`}
                     >
-                      <div className="text-base font-black">{qCount} Questions</div>
-                      <div className="text-xs font-bold opacity-75">{est}</div>
+                      <div className="text-sm sm:text-base font-black">{qCount} Questions</div>
+                      <div className="text-[11px] font-bold opacity-80">{est}</div>
                     </button>
                   );
                 })}
@@ -424,52 +600,95 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           </div>
         )}
 
-        {/* STEP 3: SELECT RACING MAP */}
+        {/* STEP 3: CHOOSE YOUR TRACK */}
         {step === 3 && (
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 md:p-7 flex-1 flex flex-col gap-4">
-            <div>
-              <div className="flex items-center gap-2 text-blue-600 text-xs font-black uppercase tracking-wider mb-1">
-                <MapPin className="w-4 h-4" />
-                Step 3 of 4
-              </div>
-              <h2 className="text-2xl md:text-3xl font-black text-slate-900">
-                Choose Your Racing Map
+          <div
+            key="step-3"
+            className="flex-1 flex flex-col justify-between gap-3 min-h-0 animate-arcade-in"
+          >
+            <div className="text-center shrink-0">
+              <h2 className="text-3xl sm:text-4xl font-black tracking-tight text-white drop-shadow-[0_4px_0_rgba(15,23,42,0.7)]">
+                CHOOSE YOUR TRACK
               </h2>
-              <p className="text-sm text-slate-600 mt-0.5">
-                Each map brings custom track visuals, themes, and sound cues.
-              </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 flex-1">
+            {/* Selected Map Spotlight Preview */}
+            {selectedMap && (
+              <div className="rounded-3xl border-3 border-yellow-300 bg-slate-950/80 overflow-hidden shadow-xl grid grid-cols-1 sm:grid-cols-12 shrink-0">
+                <div className="sm:col-span-5 h-28 sm:h-32 relative overflow-hidden">
+                  <img
+                    src={selectedMap.preview_image}
+                    alt={selectedMap.name}
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-r from-transparent to-slate-950/60" />
+                </div>
+                <div className="sm:col-span-7 p-3 sm:p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-black uppercase tracking-wider text-yellow-300">
+                      Active Track Preview
+                    </div>
+                    <div className="text-xl sm:text-2xl font-black text-white truncate">
+                      {selectedMap.name}
+                    </div>
+                    <p className="text-xs font-semibold text-white/80 line-clamp-2 mt-0.5">
+                      {selectedMap.description}
+                    </p>
+                  </div>
+                  <CarSprite
+                    styleId={activePlayers[0]?.carStyle || 'formula'}
+                    colorHex={PLAYER_COLORS[0].hex}
+                    darkHex={PLAYER_COLORS[0].darkHex}
+                    lightHex={PLAYER_COLORS[0].lightHex}
+                    mapId={selectedMap.id}
+                    isMoving
+                    isNitro
+                    className="w-20 h-12 shrink-0 hidden md:inline-flex"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* 6 Interactive Track Preview Cards */}
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 flex-1 min-h-0 overflow-y-auto py-0.5">
               {activeMaps.map((m) => {
                 const selected = settings.mapId === m.id;
                 return (
                   <button
                     key={m.id}
                     type="button"
-                    onClick={() => onUpdateSettings({ ...settings, mapId: m.id })}
-                    className={`group rounded-2xl overflow-hidden border-3 text-left transition flex flex-col bg-white cursor-pointer ${
+                    onClick={() => {
+                      soundEngine.playMapThemeCue(m.id);
+                      onUpdateSettings({ ...settings, mapId: m.id });
+                    }}
+                    className={`group rounded-2xl overflow-hidden border-3 text-left transition-all flex flex-col bg-slate-950/85 cursor-pointer ${
                       selected
-                        ? 'border-blue-600 ring-4 ring-blue-500/20 shadow-lg scale-[1.01]'
-                        : 'border-slate-200 hover:border-slate-400 shadow-sm'
+                        ? 'border-yellow-300 ring-3 ring-yellow-300/60 shadow-xl scale-[1.02]'
+                        : 'border-white/25 hover:border-white/70 opacity-90 hover:opacity-100'
                     }`}
                   >
-                    <div className="relative h-32 md:h-36 w-full bg-slate-200 overflow-hidden">
+                    <div className="relative h-24 sm:h-28 w-full bg-slate-800 overflow-hidden shrink-0">
                       <img
                         src={m.preview_image}
                         alt={m.name}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         referrerPolicy="no-referrer"
                       />
+                      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-transparent to-transparent" />
                       {selected && (
-                        <div className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-md">
+                        <div className="absolute top-2 right-2 w-7 h-7 rounded-full bg-yellow-300 text-slate-950 flex items-center justify-center shadow-md">
                           <Check className="w-4 h-4" />
                         </div>
                       )}
+                      <div className="absolute bottom-2 left-3 right-3 text-sm sm:text-base font-black text-white truncate drop-shadow">
+                        {m.name}
+                      </div>
                     </div>
-                    <div className="p-3.5 flex-1 flex flex-col justify-between">
-                      <div className="text-base font-black text-slate-900">{m.name}</div>
-                      <p className="text-xs text-slate-600 mt-1 line-clamp-2">{m.description}</p>
+                    <div className="px-3 py-2 flex-1 flex items-center">
+                      <p className="text-[11px] sm:text-xs font-semibold text-white/80 line-clamp-2">
+                        {m.description}
+                      </p>
                     </div>
                   </button>
                 );
@@ -478,47 +697,52 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           </div>
         )}
 
-        {/* STEP 4: PLAYER CONFIGURATION & SEATING */}
+        {/* STEP 4: MEET YOUR RACERS */}
         {step === 4 && (
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 md:p-6 flex-1 flex flex-col gap-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div
+            key="step-4"
+            className="flex-1 flex flex-col justify-between gap-2.5 min-h-0 animate-arcade-in"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
               <div>
-                <div className="text-blue-600 text-xs font-black uppercase tracking-wider">
-                  Step 4 of 4
-                </div>
-                <h2 className="text-xl md:text-2xl font-black text-slate-900">
-                  Racers, Cars & Tabletop Seating
+                <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-white drop-shadow-[0_3px_0_rgba(15,23,42,0.7)]">
+                  MEET YOUR RACERS
                 </h2>
               </div>
-              {settings.playerCount === 3 && (
-                <button
-                  type="button"
-                  onClick={handleReverse3PlayerSeating}
-                  className="flex items-center gap-1.5 rounded-xl bg-slate-900 text-white px-3.5 py-2 text-xs font-extrabold hover:bg-slate-800 cursor-pointer shrink-0"
-                >
-                  <ArrowUpDown className="w-4 h-4" />
-                  Reverse 3P Seating ({settings.reverse3PlayerSeating ? '2 Top / 1 Bottom' : '1 Top / 2 Bottom'})
-                </button>
-              )}
+
+              <div className="flex items-center gap-2">
+                {settings.playerCount === 3 && (
+                  <button
+                    type="button"
+                    onClick={handleReverse3PlayerSeating}
+                    className="flex items-center gap-1.5 rounded-2xl bg-slate-950/80 border-2 border-yellow-300 text-yellow-300 px-3.5 py-2 text-xs font-black hover:bg-slate-950 cursor-pointer shrink-0"
+                  >
+                    <ArrowUpDown className="w-4 h-4" />
+                    <span>
+                      Flip 3P Seating (
+                      {settings.reverse3PlayerSeating ? '2 Top / 1 Bottom' : '1 Top / 2 Bottom'})
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 flex-1">
+            {/* Racer Pit Garage Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 flex-1 min-h-0 overflow-y-auto py-0.5">
               {activePlayers.map((player, index) => {
                 const colorObj =
                   PLAYER_COLORS.find((c) => c.id === player.colorId) || PLAYER_COLORS[index];
                 return (
                   <div
                     key={player.id}
-                    className="rounded-2xl border-2 p-3.5 flex flex-col justify-between gap-2.5"
-                    style={{
-                      borderColor: colorObj.hex,
-                      backgroundColor: `${colorObj.lightHex}50`,
-                    }}
+                    className="rounded-3xl border-3 p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 bg-slate-950/82 shadow-xl"
+                    style={{ borderColor: colorObj.hex }}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                    {/* Header: Player Badge + Nickname + Large Vehicle Preview */}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
                         <span
-                          className="w-7 h-7 rounded-xl text-white text-xs font-black flex items-center justify-center shrink-0"
+                          className="w-9 h-9 rounded-2xl text-white text-sm font-black flex items-center justify-center shrink-0 border-2 border-white shadow"
                           style={{ backgroundColor: colorObj.hex }}
                         >
                           P{player.id}
@@ -529,20 +753,27 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                           value={player.nickname}
                           onChange={(e) => updatePlayer(index, { nickname: e.target.value })}
                           placeholder={`Player ${player.id}`}
-                          className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/20"
+                          className="w-full min-w-0 rounded-xl border-2 border-white/25 bg-slate-900 px-3 py-2 text-sm sm:text-base font-black text-white placeholder:text-slate-400 focus:outline-none focus:border-yellow-300"
                         />
                       </div>
-                      <CarSprite
-                        styleId={player.carStyle}
-                        colorHex={colorObj.hex}
-                        darkHex={colorObj.darkHex}
-                        lightHex={colorObj.lightHex}
-                        mapId={settings.mapId}
-                        className="w-16 h-10 shrink-0"
-                      />
+
+                      <div
+                        className="rounded-2xl px-2.5 py-1 border border-white/20 shrink-0 flex items-center justify-center"
+                        style={{ backgroundColor: `${colorObj.hex}25` }}
+                      >
+                        <CarSprite
+                          styleId={player.carStyle}
+                          colorHex={colorObj.hex}
+                          darkHex={colorObj.darkHex}
+                          lightHex={colorObj.lightHex}
+                          mapId={settings.mapId}
+                          isMoving
+                          className="w-24 h-14 sm:w-28 sm:h-16"
+                        />
+                      </div>
                     </div>
 
-                    {/* Car Choice */}
+                    {/* Large Vehicle Picker Grid with Inline Mini Vehicle Sprites */}
                     <div className="grid grid-cols-3 gap-1.5">
                       {CAR_STYLES.map((car) => {
                         const selected = player.carStyle === car.id;
@@ -550,33 +781,49 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                           <button
                             key={car.id}
                             type="button"
-                            onClick={() => updatePlayer(index, { carStyle: car.id })}
-                            className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition truncate cursor-pointer ${
+                            onClick={() => {
+                              soundEngine.playSelectVehicle();
+                              updatePlayer(index, { carStyle: car.id });
+                            }}
+                            className={`py-1.5 px-2 rounded-xl border-2 transition flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
                               selected
-                                ? 'bg-slate-900 text-white'
-                                : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50'
+                                ? 'bg-yellow-300 text-slate-950 border-white shadow'
+                                : 'bg-slate-900/90 text-white border-white/15 hover:border-white/45'
                             }`}
                           >
-                            {car.label}
+                            <CarSprite
+                              styleId={car.id}
+                              colorHex={colorObj.hex}
+                              darkHex={colorObj.darkHex}
+                              lightHex={colorObj.lightHex}
+                              mapId={settings.mapId}
+                              className="w-11 h-6"
+                            />
+                            <span className="text-[10px] font-black truncate w-full text-center">
+                              {car.label}
+                            </span>
                           </button>
                         );
                       })}
                     </div>
 
-                    {/* Color + Seating Side */}
-                    <div className="flex items-center justify-between gap-2 pt-1">
+                    {/* Color Swatches + Tabletop Seating Position */}
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/15">
                       <div className="flex items-center gap-1.5">
                         {PLAYER_COLORS.map((c) => (
                           <button
                             key={c.id}
                             type="button"
-                            onClick={() => updatePlayer(index, { colorId: c.id })}
+                            onClick={() => {
+                              soundEngine.playTapConfirm();
+                              updatePlayer(index, { colorId: c.id });
+                            }}
                             style={{ backgroundColor: c.hex }}
                             aria-label={`Player ${player.id} color ${c.name}`}
-                            className={`w-6 h-6 rounded-full transition cursor-pointer ${
+                            className={`w-7 h-7 rounded-full transition cursor-pointer border-2 ${
                               player.colorId === c.id
-                                ? 'ring-2 ring-offset-2 ring-slate-900 scale-110'
-                                : 'opacity-70 hover:opacity-100'
+                                ? 'border-white ring-2 ring-yellow-300 scale-115'
+                                : 'border-white/40 opacity-75 hover:opacity-100'
                             }`}
                           />
                         ))}
@@ -585,10 +832,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                       <button
                         type="button"
                         onClick={() => handleTogglePlayerSide(index)}
-                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-extrabold text-slate-800 hover:bg-slate-50 flex items-center gap-1 cursor-pointer"
+                        className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-white/30 text-xs font-black text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
-                        <ArrowUpDown className="w-3 h-3" />
-                        Side: {player.seatingSide === 'top' ? 'Top (180°)' : 'Bottom'}
+                        <ArrowUpDown className="w-3.5 h-3.5 text-yellow-300" />
+                        <span>
+                          {player.seatingSide === 'top' ? 'Top Side (180°)' : 'Bottom Side'}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -598,41 +847,50 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           </div>
         )}
 
-        {/* Bottom Navigation Footer */}
-        <div className="flex items-center justify-between gap-3 shrink-0">
+        {/* Bottom Arcade Navigation Footer */}
+        <div className="flex items-center justify-between gap-3 pt-1 shrink-0">
           <button
             type="button"
-            disabled={step === 1}
-            onClick={() => setStep((s) => Math.max(1, s - 1))}
-            className="px-5 py-3.5 rounded-2xl border-2 border-slate-300 bg-white text-slate-800 font-black text-sm md:text-base flex items-center gap-2 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            onClick={() => {
+              if (step === 1) {
+                soundEngine.playTapConfirm();
+                onBackToMenu();
+              } else {
+                goToStep(step - 1);
+              }
+            }}
+            className="px-5 py-3.5 rounded-2xl bg-slate-950/75 hover:bg-slate-950 border-2 border-white/30 text-white font-black text-sm sm:text-base flex items-center gap-2 cursor-pointer"
           >
             <ArrowLeft className="w-5 h-5" />
-            Back
+            <span>{step === 1 ? 'Main Menu' : 'Back'}</span>
           </button>
 
           {step < 4 ? (
             <button
               type="button"
-              onClick={() => setStep((s) => Math.min(4, s + 1))}
-              style={{ backgroundColor: branding.brandColor }}
-              className="px-7 py-3.5 rounded-2xl text-white font-black text-sm md:text-base shadow-md hover:brightness-110 flex items-center gap-2 cursor-pointer"
+              onClick={() => goToStep(step + 1)}
+              className="px-8 py-3.5 rounded-2xl bg-gradient-to-b from-yellow-300 to-amber-500 text-slate-950 font-black text-base sm:text-lg border-3 border-white shadow-[0_5px_0_#B45309] hover:brightness-105 active:translate-y-0.5 transition flex items-center gap-2 cursor-pointer"
             >
-              Next Step
+              <span>Next Step</span>
               <ArrowRight className="w-5 h-5" />
             </button>
           ) : (
             <button
               type="button"
-              onClick={onStartRace}
-              style={{ backgroundColor: branding.brandColor }}
-              className="flex-1 max-w-md py-4 px-8 rounded-2xl text-white font-black text-lg md:text-xl shadow-lg hover:brightness-110 active:scale-[0.99] flex items-center justify-center gap-2.5 cursor-pointer"
+              onClick={() => {
+                soundEngine.unlock();
+                soundEngine.playStartRaceRev();
+                onStartRace();
+              }}
+              className="animate-arcade-pulse flex-1 max-w-md py-4 px-8 rounded-3xl bg-gradient-to-b from-emerald-400 via-green-500 to-emerald-700 text-white font-black text-xl sm:text-2xl border-4 border-white shadow-[0_7px_0_#065F46,0_15px_30px_rgba(0,0,0,0.4)] hover:brightness-105 active:translate-y-1 transition flex items-center justify-center gap-3 cursor-pointer"
             >
+              <Award className="w-6 h-6 text-yellow-200 hidden sm:inline" />
               <Play className="w-6 h-6 fill-current" />
-              START RACE
+              <span>START RACE</span>
             </button>
           )}
         </div>
       </main>
-    </div>
+    </ThemeBackdrop>
   );
 };

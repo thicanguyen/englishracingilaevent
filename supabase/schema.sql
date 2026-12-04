@@ -515,6 +515,36 @@ begin
 end;
 $$;
 
+create or replace function public.public_leaderboard()
+returns jsonb
+language sql
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(row_obj), '[]'::jsonb)
+  from (
+    select jsonb_build_object(
+      'id', mp.id,
+      'match_id', m.id,
+      'nickname', mp.nickname,
+      'player_color', mp.player_color,
+      'car_type', mp.car_type,
+      'final_score', mp.final_score,
+      'correct_answers', mp.correct_answers,
+      'final_distance', mp.final_distance,
+      'ranking', mp.ranking,
+      'difficulty', m.difficulty,
+      'map_id', m.map_id,
+      'event_id', m.event_id,
+      'completed_at', m.completed_at
+    ) as row_obj
+    from public.match_players mp
+    join public.matches m on m.id = mp.match_id
+    order by mp.final_score desc, mp.final_distance desc, mp.correct_answers desc, m.completed_at desc
+    limit 100
+  ) t;
+$$;
+
 grant execute on function public.admin_status() to anon, authenticated;
 grant execute on function public.admin_claim_password(text) to anon, authenticated;
 grant execute on function public.admin_verify_password(text) to anon, authenticated;
@@ -524,4 +554,5 @@ grant execute on function public.admin_upsert_questions(text, jsonb) to anon, au
 grant execute on function public.admin_toggle_question(text, uuid, boolean) to anon, authenticated;
 grant execute on function public.admin_create_event(text, jsonb) to anon, authenticated;
 grant execute on function public.admin_update_map(text, jsonb) to anon, authenticated;
+grant execute on function public.public_leaderboard() to anon, authenticated;
 

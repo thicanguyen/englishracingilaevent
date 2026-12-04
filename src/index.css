@@ -116,6 +116,52 @@
   }
 }
 
+@keyframes arcadeStepIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes arcadePulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.035);
+  }
+}
+
+@keyframes speedStreak {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.7;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(120vw, 0, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes carCruiseLeft {
+  0% {
+    transform: translate3d(-20vw, 0, 0);
+  }
+  100% {
+    transform: translate3d(115vw, 0, 0);
+  }
+}
+
 .animate-float-slow {
   animation: floatSlow 2.6s ease-in-out infinite;
 }
@@ -155,6 +201,36 @@
   animation: finishBannerPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
+.animate-arcade-in {
+  animation: arcadeStepIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-arcade-pulse {
+  animation: arcadePulse 1.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-speed-streak {
+  animation: speedStreak linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-car-cruise {
+  animation: carCruiseLeft linear infinite;
+  will-change: transform;
+}
+
+.checkered-strip {
+  background-image:
+    linear-gradient(45deg, #0F172A 25%, transparent 25%),
+    linear-gradient(-45deg, #0F172A 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #0F172A 75%),
+    linear-gradient(-45deg, transparent 75%, #0F172A 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-color: #FFFFFF;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-wheel-spin,
   .animate-car-launch,
@@ -162,7 +238,11 @@
   .animate-trail-puff,
   .animate-trail-puff-alt,
   .animate-light-twinkle,
-  .animate-float-slow {
+  .animate-float-slow,
+  .animate-arcade-in,
+  .animate-arcade-pulse,
+  .animate-speed-streak,
+  .animate-car-cruise {
     animation: none !important;
   }
 }
