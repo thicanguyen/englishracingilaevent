@@ -1,0 +1,6 @@
+{
+  "name": "English Buzzer Racing",
+  "description": "Think Fast. Answer Right. Race to Win! Local multiplayer educational English buzzer racing game for iPad and desktop.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

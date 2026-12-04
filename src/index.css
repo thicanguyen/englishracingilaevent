@@ -1,0 +1,187 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
+  }
+
+  h1,
+  h2,
+  h3,
+  button {
+    font-family: 'Outfit', 'Plus Jakarta Sans', system-ui, sans-serif;
+  }
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes wheelSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes carLaunch {
+  0% {
+    transform: translateY(0) scaleX(1);
+  }
+  25% {
+    transform: translateY(-2.5px) scaleX(1.05);
+  }
+  60% {
+    transform: translateY(-1px) scaleX(1.02);
+  }
+  100% {
+    transform: translateY(0) scaleX(1);
+  }
+}
+
+@keyframes snowFall {
+  0% {
+    transform: translate3d(0, -14px, 0);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(18px, 260px, 0);
+    opacity: 0;
+  }
+}
+
+@keyframes trailPuff {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.7);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(-24px, -4px, 0) scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes trailPuffAlt {
+  0% {
+    transform: translate3d(0, 2px, 0) scale(0.6);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(-30px, 5px, 0) scale(1.3);
+    opacity: 0;
+  }
+}
+
+@keyframes lightTwinkle {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+}
+
+@keyframes finishBannerPop {
+  0% {
+    transform: scale(0.85);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 2.6s ease-in-out infinite;
+}
+
+.animate-wheel-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wheelSpin 0.28s linear infinite;
+}
+
+.animate-car-launch {
+  animation: carLaunch 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-snow-fall {
+  animation: snowFall linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-trail-puff {
+  animation: trailPuff 0.55s ease-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-trail-puff-alt {
+  animation: trailPuffAlt 0.65s ease-out infinite 0.18s;
+  will-change: transform, opacity;
+}
+
+.animate-light-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: lightTwinkle 1.6s ease-in-out infinite;
+}
+
+.animate-finish-pop {
+  animation: finishBannerPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-wheel-spin,
+  .animate-car-launch,
+  .animate-snow-fall,
+  .animate-trail-puff,
+  .animate-trail-puff-alt,
+  .animate-light-twinkle,
+  .animate-float-slow {
+    animation: none !important;
+  }
+}
+
+/* Compact tabletop mode automatically adapts when previewing on shorter landscape screens */
+@media (max-height: 760px) {
+  .tabletop-options-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+  .tabletop-buzzer-btn {
+    height: 2.5rem !important;
+  }
+  .tabletop-question-title {
+    font-size: 0.85rem !important;
+    line-height: 1.18 !important;
+  }
+  .tabletop-answer-btn {
+    min-height: 2.1rem !important;
+    padding-top: 0.2rem !important;
+    padding-bottom: 0.2rem !important;
+  }
+}
