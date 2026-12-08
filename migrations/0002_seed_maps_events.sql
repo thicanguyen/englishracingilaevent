@@ -1,6 +1,3 @@
--- ILA English Buzzer Racing — Seed Default Event & 6 Racing Maps
--- Run via: npx wrangler d1 execute ila-buzzer-racing-db --remote --file=./migrations/0002_seed_maps_events.sql
-
 INSERT OR IGNORE INTO events (id, name, center_name, created_at)
 VALUES (
   '00000000-0000-4000-8000-000000000001',

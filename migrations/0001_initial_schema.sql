@@ -1,9 +1,3 @@
--- ILA English Buzzer Racing — Cloudflare D1 (SQLite) Schema Migration
--- Run via: npx wrangler d1 execute ila-buzzer-racing-db --remote --file=./migrations/0001_initial_schema.sql
-
-PRAGMA foreign_keys = ON;
-
--- 1. EVENTS TABLE
 CREATE TABLE IF NOT EXISTS events (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -11,7 +5,6 @@ CREATE TABLE IF NOT EXISTS events (
   created_at TEXT NOT NULL
 );
 
--- 2. QUESTIONS TABLE
 CREATE TABLE IF NOT EXISTS questions (
   id TEXT PRIMARY KEY,
   question_text TEXT NOT NULL,
@@ -28,7 +21,6 @@ CREATE TABLE IF NOT EXISTS questions (
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
--- 3. MAPS TABLE
 CREATE TABLE IF NOT EXISTS maps (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -38,7 +30,6 @@ CREATE TABLE IF NOT EXISTS maps (
   is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
 );
 
--- 4. MATCHES TABLE
 CREATE TABLE IF NOT EXISTS matches (
   id TEXT PRIMARY KEY,
   event_id TEXT REFERENCES events(id) ON DELETE SET NULL,
@@ -54,7 +45,6 @@ CREATE TABLE IF NOT EXISTS matches (
   winner_player_id TEXT
 );
 
--- 5. MATCH PLAYERS TABLE
 CREATE TABLE IF NOT EXISTS match_players (
   id TEXT PRIMARY KEY,
   match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
@@ -69,7 +59,6 @@ CREATE TABLE IF NOT EXISTS match_players (
   is_winner INTEGER NOT NULL DEFAULT 0 CHECK (is_winner IN (0, 1))
 );
 
--- 6. ANSWER LOGS TABLE
 CREATE TABLE IF NOT EXISTS answer_logs (
   id TEXT PRIMARY KEY,
   match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
@@ -82,16 +71,12 @@ CREATE TABLE IF NOT EXISTS answer_logs (
   created_at TEXT NOT NULL
 );
 
--- 7. ADMIN CONFIGURATION & SIGNING SECRET STORE
--- id = 1: PBKDF2 admin password hash
--- id = 2: auto-generated server HMAC signing secret fallback if ADMIN_SESSION_SECRET env is unset
 CREATE TABLE IF NOT EXISTS admin_config (
   id INTEGER PRIMARY KEY CHECK (id IN (1, 2)),
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
--- INDEXES FOR FAST QUERIES & LEADERBOARDS
 CREATE INDEX IF NOT EXISTS idx_questions_diff_active ON questions(difficulty, is_active);
 CREATE INDEX IF NOT EXISTS idx_questions_category ON questions(category);
 CREATE INDEX IF NOT EXISTS idx_matches_event_id ON matches(event_id);

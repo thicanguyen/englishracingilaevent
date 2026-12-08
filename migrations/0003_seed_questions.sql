@@ -1,6 +1,3 @@
--- ILA English Buzzer Racing — Seed Built-in 300 Questions
--- Run via: npx wrangler d1 execute ila-buzzer-racing-db --remote --file=./migrations/0003_seed_questions.sql
-
 INSERT OR IGNORE INTO questions (id, question_text, option_a, option_b, option_c, option_d, correct_option, explanation, difficulty, category, image_url, is_active) VALUES
   ('00000000-0000-4000-9000-000000000001', 'Which animal has a very long trunk and big ears?', 'Elephant', 'Monkey', 'Rabbit', 'Duck', 'A', 'An elephant uses its long trunk to drink water and pick up food.', 'easy', 'Animals', 'elephant', 1),
   ('00000000-0000-4000-9000-000000000002', 'What animal says ''Meow''?', 'Dog', 'Cat', 'Cow', 'Frog', 'B', 'Cats make the sound ''meow'' when they want attention or food.', 'easy', 'Animals', 'cat', 1),
