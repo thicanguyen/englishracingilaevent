@@ -1,25 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Award, Play, Trophy } from 'lucide-react';
 import { PLAYER_COLORS } from '../constants/gameConfig';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import { offlineDb } from '../services/offlineDb';
+import {
+  LeaderboardEntryItem,
+  loadPublicLeaderboardWithOfflineFallback,
+} from '../services/syncService';
 import { CarStyleId, Difficulty, EventBranding, MapId, RacingMap } from '../types/game';
 import { CarSprite } from './CarSprite';
 import { ThemeBackdrop } from './ThemeBackdrop';
 
-interface LeaderboardEntry {
-  id: string;
-  nickname: string;
-  player_color: string;
-  car_type: string;
-  final_score: number;
-  correct_answers: number;
-  final_distance: number;
-  difficulty: Difficulty;
-  map_id: string;
-  event_id: string;
-  completed_at: string;
-}
+type LeaderboardEntry = LeaderboardEntryItem;
 
 interface LeaderboardScreenProps {
   themeId: MapId | string;
@@ -45,60 +35,15 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
     let cancelled = false;
     async function loadBoard() {
       setLoading(true);
-      const localMatches = await offlineDb.getLocalMatches();
-      const localEntries: LeaderboardEntry[] = localMatches.flatMap((m) =>
-        m.players.map((p) => ({
-          id: `${m.id}-${p.id}`,
-          nickname: p.nickname,
-          player_color: p.player_color,
-          car_type: p.car_type,
-          final_score: p.final_score,
-          correct_answers: p.correct_answers,
-          final_distance: p.final_distance,
-          difficulty: m.difficulty,
-          map_id: m.map_id,
-          event_id: m.event_id,
-          completed_at: m.completed_at,
-        }))
-      );
-
-      let remoteEntries: LeaderboardEntry[] = [];
-      if (isSupabaseConfigured && supabase && navigator.onLine) {
-        try {
-          const { data, error } = await supabase.rpc('public_leaderboard');
-          if (!error && Array.isArray(data)) {
-            remoteEntries = data.map((row: Record<string, unknown>) => ({
-              id: `${String(row.match_id || '')}-${String(row.id || '')}`,
-              nickname: String(row.nickname || 'Racer'),
-              player_color: String(row.player_color || 'red'),
-              car_type: String(row.car_type || 'kart'),
-              final_score: Number(row.final_score || 0),
-              correct_answers: Number(row.correct_answers || 0),
-              final_distance: Number(row.final_distance || 0),
-              difficulty: (row.difficulty as Difficulty) || 'easy',
-              map_id: String(row.map_id || 'classic'),
-              event_id: String(row.event_id || ''),
-              completed_at: String(row.completed_at || new Date().toISOString()),
-            }));
-          }
-        } catch {
-          // Offline fallback
+      try {
+        const merged = await loadPublicLeaderboardWithOfflineFallback();
+        if (!cancelled) {
+          setEntries(merged);
         }
-      }
-
-      const seen = new Set(remoteEntries.map((r) => r.id));
-      const merged = [
-        ...remoteEntries,
-        ...localEntries.filter((l) => !seen.has(l.id)),
-      ].sort((a, b) => {
-        if (b.final_score !== a.final_score) return b.final_score - a.final_score;
-        if (b.final_distance !== a.final_distance) return b.final_distance - a.final_distance;
-        return b.correct_answers - a.correct_answers;
-      });
-
-      if (!cancelled) {
-        setEntries(merged);
-        setLoading(false);
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
     loadBoard();

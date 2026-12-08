@@ -29,7 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_MAPS, PLAYER_COLORS } from '../constants/gameConfig';
-import { isSupabaseConfigured, supabase, supabaseConfigReason } from '../lib/supabase';
+import { apiClient, ApiError } from '../services/apiClient';
 import { offlineDb } from '../services/offlineDb';
 import {
   flushPendingMatchQueue,
@@ -143,13 +143,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onUpdateBranding,
   onClose,
 }) => {
-  // Authentication state (password held only in memory, never localStorage)
+  // Authentication state (Bearer token held only in memory, never localStorage)
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [authChecking, setAuthChecking] = useState<boolean>(true);
   const [remoteConfigured, setRemoteConfigured] = useState<boolean | null>(null);
+  const [managedByEnv, setManagedByEnv] = useState<boolean>(false);
+  const [d1Connected, setD1Connected] = useState<boolean>(false);
   const [localAuthMeta, setLocalAuthMeta] = useState<LocalAuthMeta | null>(null);
 
-  const [adminPassword, setAdminPassword] = useState<string>('');
+  const [adminToken, setAdminToken] = useState<string>('');
   const [passwordInput, setPasswordInput] = useState<string>('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(false);
@@ -233,14 +235,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const stored = await offlineDb.getMeta<LocalAuthMeta>('local_admin_auth');
       if (!cancelled) setLocalAuthMeta(stored);
 
-      if (isSupabaseConfigured && supabase && navigator.onLine) {
+      if (navigator.onLine) {
         try {
-          const { data, error } = await supabase.rpc('admin_status');
-          if (!cancelled && !error && data && typeof data.is_configured === 'boolean') {
-            setRemoteConfigured(data.is_configured);
+          const status = await apiClient.getAdminStatus();
+          if (!cancelled) {
+            setRemoteConfigured(Boolean(status.configured));
+            setManagedByEnv(Boolean(status.managedByEnv));
+            setD1Connected(true);
           }
         } catch {
-          // Offline or RPC unavailable
+          if (!cancelled) {
+            setD1Connected(false);
+          }
         }
       }
       if (!cancelled) setAuthChecking(false);
@@ -275,76 +281,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       };
     };
 
-    if (isSupabaseConfigured && supabase && navigator.onLine && adminPassword) {
+    if (navigator.onLine && adminToken) {
       try {
-        const { data: remoteMatches, error } = await supabase.rpc('admin_list_matches', {
-          p_password: adminPassword,
-        });
+        const res = await apiClient.listAdminMatches(adminToken);
+        setD1Connected(true);
+        const normalized: MatchSubmissionPayload[] = (res.matches || []).map((m) => ({
+          ...m,
+          event_name:
+            m.event_name ||
+            events.find((e) => e.id === m.event_id)?.name ||
+            'Event',
+          map_name:
+            m.map_name ||
+            maps.find((mp) => mp.id === m.map_id)?.name ||
+            String(m.map_id || 'Classic'),
+          players: Array.isArray(m.players) ? m.players : [],
+          answer_logs: Array.isArray(m.answer_logs) ? m.answer_logs : [],
+          synced: true,
+          syncStatus: 'synced',
+          lastSyncError: null,
+        }));
 
-        if (!error && Array.isArray(remoteMatches)) {
-          const normalized: MatchSubmissionPayload[] = remoteMatches.map(
-            (m: Record<string, unknown>) => ({
-              id: String(m.id),
-              event_id: String(m.event_id || ''),
-              event_name:
-                String(m.event_name || '') ||
-                events.find((e) => e.id === m.event_id)?.name ||
-                'Event',
-              map_id: String(m.map_id || 'classic'),
-              map_name:
-                String(m.map_name || '') ||
-                maps.find((mp) => mp.id === m.map_id)?.name ||
-                String(m.map_id || 'Classic'),
-              difficulty: m.difficulty as Difficulty,
-              player_count: Number(m.player_count),
-              question_count: Number(m.question_count),
-              status: 'completed',
-              started_at: String(m.started_at),
-              completed_at: String(m.completed_at),
-              duration_seconds:
-                typeof m.duration_seconds === 'number' ? m.duration_seconds : undefined,
-              winner_player_id: String(m.winner_player_id || ''),
-              players: Array.isArray(m.match_players) ? m.match_players : [],
-              answer_logs: Array.isArray(m.answer_logs) ? m.answer_logs : [],
-              synced: true,
-              syncStatus: 'synced',
-              lastSyncError: null,
-            })
-          );
+        await reconcileConfirmedRemoteMatches(normalized);
+        const remainingPending = await offlineDb.getPendingMatches();
+        setPendingSyncCount(remainingPending.length);
 
-          await reconcileConfirmedRemoteMatches(normalized);
-          const remainingPending = await offlineDb.getPendingMatches();
-          setPendingSyncCount(remainingPending.length);
-
-          const remoteIds = new Set(normalized.map((r) => r.id));
-          const merged = [
-            ...normalized,
-            ...localMatches.filter((l) => !remoteIds.has(l.id)).map(enrichLocal),
-          ].sort(
-            (a, b) =>
-              new Date(b.completed_at).getTime() - new Date(a.completed_at).getTime()
-          );
-          setMatches(merged);
+        const remoteIds = new Set(normalized.map((r) => r.id));
+        const merged = [
+          ...normalized,
+          ...localMatches.filter((l) => !remoteIds.has(l.id)).map(enrichLocal),
+        ].sort(
+          (a, b) =>
+            new Date(b.completed_at).getTime() - new Date(a.completed_at).getTime()
+        );
+        setMatches(merged);
+        setHistoryLoading(false);
+        return;
+      } catch (err) {
+        const apiErr = err as ApiError;
+        if (apiErr?.status === 401) {
+          setAdminToken('');
+          setIsAuthenticated(false);
+          setAuthError('Admin session expired. Please sign in again.');
           setHistoryLoading(false);
           return;
         }
-
-        if (error) {
-          setHistoryError(`Supabase history error: ${error.message}`);
-        }
-      } catch (err) {
+        setD1Connected(false);
         setHistoryError(
           err instanceof Error
-            ? `Failed to fetch Supabase history: ${err.message}`
-            : 'Failed to fetch Supabase history.'
+            ? `Failed to fetch Cloudflare D1 history: ${err.message}`
+            : 'Failed to fetch Cloudflare D1 history.'
         );
       }
-    } else if (!isSupabaseConfigured) {
-      setHistoryError(
-        supabaseConfigReason || 'Supabase is not configured. Showing local browser history only.'
-      );
     } else if (!navigator.onLine) {
       setHistoryError('Device is offline. Showing local IndexedDB history.');
+    } else if (!adminToken) {
+      setHistoryError('Cloudflare D1 unavailable. Showing local browser history only.');
     }
 
     setMatches(
@@ -356,7 +348,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )
     );
     setHistoryLoading(false);
-  }, [adminPassword, events, maps]);
+  }, [adminToken, events, maps]);
 
   const handleManualSyncNow = async () => {
     setSyncingNow(true);
@@ -369,9 +361,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           `Sync completed with errors (${res.syncedCount} synced, ${res.failedCount} failed): ${res.errors[0]}`
         );
       } else if (res.syncedCount > 0) {
-        setStatusBanner(`Successfully synced ${res.syncedCount} pending match(es) to Supabase.`);
+        setStatusBanner(`Successfully synced ${res.syncedCount} pending match(es) to Cloudflare D1.`);
       } else if (res.remainingCount === 0) {
-        setStatusBanner('All completed matches are already synced with Supabase.');
+        setStatusBanner('All completed matches are already synced with Cloudflare D1.');
       } else {
         setStatusBanner('Device is offline — pending matches remain queued for sync.');
       }
@@ -402,46 +394,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
     setAuthLoading(true);
     try {
-      if (isSupabaseConfigured && supabase && navigator.onLine && remoteConfigured !== null) {
-        if (!remoteConfigured) {
-          const { error } = await supabase.rpc('admin_claim_password', {
-            p_password: passwordInput,
-          });
-          if (error) {
-            setAuthError(error.message);
+      if (navigator.onLine && remoteConfigured !== null) {
+        try {
+          if (!remoteConfigured) {
+            const res = await apiClient.claimAdminPassword(passwordInput);
+            setRemoteConfigured(true);
+            setD1Connected(true);
+            await saveLocalAuthPasscode(passwordInput);
+            setAdminToken(res.token);
+            setIsAuthenticated(true);
+            setPasswordInput('');
+            return;
+          } else {
+            const res = await apiClient.loginAdmin(passwordInput);
+            setD1Connected(true);
+            setManagedByEnv(Boolean(res.managedByEnv));
+            await saveLocalAuthPasscode(passwordInput);
+            setAdminToken(res.token);
+            setIsAuthenticated(true);
+            setPasswordInput('');
             return;
           }
-          setRemoteConfigured(true);
-        } else {
-          const { data: verified, error } = await supabase.rpc('admin_verify_password', {
-            p_password: passwordInput,
-          });
-          if (error) {
-            setAuthError(error.message);
-            return;
-          }
-          if (!verified) {
-            setAuthError('Incorrect admin password.');
-            return;
-          }
+        } catch (err) {
+          setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+          return;
         }
-        await saveLocalAuthPasscode(passwordInput);
-        setAdminPassword(passwordInput);
-        setIsAuthenticated(true);
-        setPasswordInput('');
-        return;
       }
 
-      // Offline or Local-Only Fallback
+      // Offline Local Fallback when API server is unreachable
       if (!localAuthMeta) {
         await saveLocalAuthPasscode(passwordInput);
-        setAdminPassword(passwordInput);
+        setAdminToken('');
         setIsAuthenticated(true);
         setPasswordInput('');
       } else {
         const hash = await hashPasscode(passwordInput, localAuthMeta.salt);
         if (hash === localAuthMeta.hash) {
-          setAdminPassword(passwordInput);
+          setAdminToken('');
           setIsAuthenticated(true);
           setPasswordInput('');
         } else {
@@ -461,13 +450,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
 
-    if (isSupabaseConfigured && supabase && navigator.onLine) {
-      const { error } = await supabase.rpc('admin_change_password', {
-        p_current_password: currentPwInput,
-        p_new_password: newPwInput,
-      });
-      if (error) {
-        setPwModalError(error.message);
+    if (navigator.onLine && adminToken) {
+      try {
+        await apiClient.changeAdminPassword(adminToken, currentPwInput, newPwInput);
+      } catch (err) {
+        setPwModalError(err instanceof Error ? err.message : 'Failed to update password.');
         return;
       }
     } else if (localAuthMeta) {
@@ -479,7 +466,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
 
     await saveLocalAuthPasscode(newPwInput);
-    setAdminPassword(newPwInput);
     setCurrentPwInput('');
     setNewPwInput('');
     setShowChangePw(false);
@@ -487,7 +473,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleLogout = () => {
-    setAdminPassword('');
+    setAdminToken('');
     setIsAuthenticated(false);
   };
 
@@ -519,11 +505,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!editingQuestion) return;
 
     await offlineDb.upsertCachedQuestion(editingQuestion);
-    if (isSupabaseConfigured && supabase && navigator.onLine && adminPassword) {
-      await supabase.rpc('admin_upsert_questions', {
-        p_password: adminPassword,
-        p_questions: [editingQuestion],
-      });
+    if (navigator.onLine && adminToken) {
+      try {
+        await apiClient.upsertAdminQuestions(adminToken, [editingQuestion]);
+      } catch (err) {
+        setStatusBanner(
+          `Saved locally; D1 sync failed: ${err instanceof Error ? err.message : 'Error'}`
+        );
+        setEditingQuestion(null);
+        setIsNewQuestion(false);
+        await onRefreshData();
+        return;
+      }
     }
     setEditingQuestion(null);
     setIsNewQuestion(false);
@@ -534,34 +527,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleToggleQuestionActive = async (q: QuestionRecord) => {
     const updated = { ...q, is_active: !q.is_active };
     await offlineDb.upsertCachedQuestion(updated);
-    if (isSupabaseConfigured && supabase && navigator.onLine && adminPassword) {
-      await supabase.rpc('admin_toggle_question', {
-        p_password: adminPassword,
-        p_id: q.id,
-        p_is_active: updated.is_active,
-      });
+    if (navigator.onLine && adminToken) {
+      try {
+        await apiClient.toggleAdminQuestion(adminToken, q.id, updated.is_active);
+      } catch {
+        // Keep local update if offline/transient error
+      }
     }
     await onRefreshData();
   };
 
-  const handleSeedBundledToSupabase = async () => {
-    if (!isSupabaseConfigured || !supabase) {
-      setStatusBanner('Configure Supabase environment variables first to sync remotely.');
+  const handleSeedBundledToD1 = async () => {
+    if (!navigator.onLine || !adminToken) {
+      setStatusBanner('Connect to Cloudflare D1 first to sync questions remotely.');
       return;
     }
     const bundled = getBundledDefaultQuestions();
     for (let i = 0; i < bundled.length; i += 100) {
       const chunk = bundled.slice(i, i + 100);
-      const { error } = await supabase.rpc('admin_upsert_questions', {
-        p_password: adminPassword,
-        p_questions: chunk,
-      });
-      if (error) {
-        setStatusBanner(`Sync error: ${error.message}`);
+      try {
+        await apiClient.upsertAdminQuestions(adminToken, chunk);
+      } catch (err) {
+        setStatusBanner(`Sync error: ${err instanceof Error ? err.message : 'Database error'}`);
         return;
       }
     }
-    setStatusBanner(`Synced ${bundled.length} questions to Supabase.`);
+    setStatusBanner(`Synced ${bundled.length} questions to Cloudflare D1.`);
     await onRefreshData();
   };
 
@@ -652,11 +643,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       for (const item of imported) {
         await offlineDb.upsertCachedQuestion(item);
       }
-      if (isSupabaseConfigured && supabase && navigator.onLine && adminPassword) {
-        await supabase.rpc('admin_upsert_questions', {
-          p_password: adminPassword,
-          p_questions: imported,
-        });
+      if (navigator.onLine && adminToken) {
+        await apiClient.upsertAdminQuestions(adminToken, imported);
       }
       setStatusBanner(`Imported ${imported.length} questions from CSV.`);
       await onRefreshData();
@@ -789,11 +777,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       created_at: new Date().toISOString(),
     };
     await offlineDb.upsertCachedEvent(ev);
-    if (isSupabaseConfigured && supabase && navigator.onLine && adminPassword) {
-      await supabase.rpc('admin_create_event', {
-        p_password: adminPassword,
-        p_event: ev,
-      });
+    if (navigator.onLine && adminToken) {
+      try {
+        await apiClient.createAdminEvent(adminToken, ev);
+      } catch (err) {
+        setStatusBanner(
+          `Created locally; D1 sync error: ${err instanceof Error ? err.message : 'Error'}`
+        );
+        setNewEventName('');
+        await onRefreshData();
+        return;
+      }
     }
     setNewEventName('');
     setStatusBanner(`Created event "${ev.name}".`);
@@ -809,11 +803,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
     const updated = { ...m, is_active: !m.is_active };
     await offlineDb.upsertCachedMap(updated);
-    if (isSupabaseConfigured && supabase && navigator.onLine && adminPassword) {
-      await supabase.rpc('admin_update_map', {
-        p_password: adminPassword,
-        p_map: updated,
-      });
+    if (navigator.onLine && adminToken) {
+      try {
+        await apiClient.updateAdminMap(adminToken, updated);
+      } catch {
+        // Keep local state if offline
+      }
     }
     await onRefreshData();
   };
@@ -826,11 +821,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       return;
     }
     await offlineDb.upsertCachedMap(editingMap);
-    if (isSupabaseConfigured && supabase && navigator.onLine && adminPassword) {
-      await supabase.rpc('admin_update_map', {
-        p_password: adminPassword,
-        p_map: editingMap,
-      });
+    if (navigator.onLine && adminToken) {
+      try {
+        await apiClient.updateAdminMap(adminToken, editingMap);
+      } catch (err) {
+        setStatusBanner(
+          `Saved locally; D1 sync error: ${err instanceof Error ? err.message : 'Error'}`
+        );
+        setEditingMap(null);
+        await onRefreshData();
+        return;
+      }
     }
     setEditingMap(null);
     setStatusBanner('Map updated successfully.');
@@ -847,7 +848,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // LOGIN SCREEN (Password-only, no email required)
   if (!isAuthenticated) {
-    const isRemoteMode = isSupabaseConfigured && navigator.onLine && remoteConfigured !== null;
+    const isRemoteMode = navigator.onLine && remoteConfigured !== null;
     const isFirstTimeSetup = isRemoteMode ? !remoteConfigured : !localAuthMeta;
 
     return (
@@ -884,10 +885,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           <form onSubmit={handlePasswordSubmit} className="space-y-4">
-            {!isSupabaseConfigured && (
+            {!d1Connected && (
               <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">
-                Running in <strong>Local Offline Mode</strong>. Connect Supabase in{' '}
-                <code className="font-mono">.env</code> for cloud sync across iPads.
+                Running in <strong>Local Offline Mode</strong>. Bind your Cloudflare D1 database
+                in <code className="font-mono">wrangler.jsonc</code> for cloud sync across iPads.
               </div>
             )}
             <div>
@@ -961,19 +962,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               ? `Sync Now (${pendingSyncCount})`
               : 'Sync Now'}
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPwModalError(null);
-              setCurrentPwInput('');
-              setNewPwInput('');
-              setShowChangePw(true);
-            }}
-            className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-50 cursor-pointer"
-          >
-            <KeyRound className="w-4 h-4" />
-            Change Password
-          </button>
+          {!managedByEnv && (
+            <button
+              type="button"
+              onClick={() => {
+                setPwModalError(null);
+                setCurrentPwInput('');
+                setNewPwInput('');
+                setShowChangePw(true);
+              }}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <KeyRound className="w-4 h-4" />
+              Change Password
+            </button>
+          )}
           <button
             type="button"
             onClick={handleLogout}
@@ -1051,14 +1054,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {isSupabaseConfigured && (
+                {d1Connected && adminToken && (
                   <button
                     type="button"
-                    onClick={handleSeedBundledToSupabase}
+                    onClick={handleSeedBundledToD1}
                     className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-indigo-700 cursor-pointer"
                   >
                     <Database className="w-3.5 h-3.5" />
-                    Sync 300 Built-in to Supabase
+                    Sync 300 Built-in to D1
                   </button>
                 )}
                 <label className="flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-50 cursor-pointer">
@@ -1253,21 +1256,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="flex flex-wrap items-center gap-3">
                 <span
                   className={`inline-flex items-center gap-1.5 font-extrabold ${
-                    isSupabaseConfigured && navigator.onLine
+                    d1Connected && navigator.onLine
                       ? 'text-emerald-700'
                       : 'text-amber-700'
                   }`}
                 >
-                  {isSupabaseConfigured && navigator.onLine ? (
+                  {d1Connected && navigator.onLine ? (
                     <CloudCheck className="w-4 h-4" />
                   ) : (
                     <CloudOff className="w-4 h-4" />
                   )}
-                  {!isSupabaseConfigured
-                    ? 'Supabase Not Configured (Local Mode)'
-                    : navigator.onLine
-                    ? 'Supabase Connected'
-                    : 'Offline (IndexedDB Active)'}
+                  {!navigator.onLine
+                    ? 'Offline (IndexedDB Active)'
+                    : d1Connected
+                    ? 'Cloudflare D1 Connected'
+                    : 'Cloudflare D1 Unavailable (Local Mode)'}
                 </span>
                 <span className="text-slate-400">|</span>
                 <span

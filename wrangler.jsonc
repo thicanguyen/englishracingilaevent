@@ -1,11 +1,25 @@
 {
+  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "english-buzzer-racing",
   "compatibility_date": "2026-01-01",
+  "main": "worker/index.ts",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*"
+    ]
   },
   "build": {
     "command": "npm run build"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ila-buzzer-racing-db",
+      "database_id": "459ace4f-9caf-4b13-b897-037883c77444",
+      "migrations_dir": "migrations"
+    }
+  ]
 }
